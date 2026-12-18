@@ -1,0 +1,165 @@
+<!DOCTYPE html>
+<html lang="en-GB"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Nightsky building</title>
+<meta name="theme-color" content="#f8a81b">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link href="https://fonts.googleapis.com/css2?family=Jost:wght@300;400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+</head><body>
+<header class="hdr"><div class="wrap">
+<a class="logo" href="#" aria-label="Nightsky Studios building"><img src="logo.png" alt="Nightsky Studios" onerror="this.parentNode.classList.add('txt')"><b>nightsky</b><i>studios</i></a>
+<span class="app">building</span>
+<nav id="nav"><a href="#report">report a problem</a><a href="#reset">reset a room</a></nav>
+</div></header>
+<div id="banner">Connecting…</div>
+<main class="page"><div class="wrap" id="view"></div></main>
+<div id="toast" role="status"></div>
+<script>
+{
+const $=s=>document.querySelector(s);
+const h=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+let tt;const toast=t=>{const e=$('#toast');e.textContent=t;clearTimeout(tt);tt=setTimeout(()=>e.textContent='',3600)};
+const banner=t=>{$('#banner').textContent=t};
+let P=null; // public data: rooms, assets, open issues
+const room=id=>P.rooms.find(r=>r.id===id),asset=id=>P.assets.find(a=>a.id===id);
+const TYPES=['Studio','Workshop','Green room','Multifunction room','WC','Kitchenette','Office','Storage','Corridor','Outside','Other'];
+const sorted=()=>[...P.rooms].sort((a,b)=>(a.order??999)-(b.order??999)||a.name.localeCompare(b.name,undefined,{numeric:true}));
+const grouped=()=>{const g=new Map();for(const r of sorted()){const t=r.type||'Other';if(!g.has(t))g.set(t,[]);g.get(t).push(r)}const ix=t=>{const i=TYPES.indexOf(t);return i<0?99:i};return[...g].sort((a,b)=>ix(a[0])-ix(b[0]))};
+const me=()=>{try{return JSON.parse(localStorage.getItem('nsb-me')||'{}')}catch{return{}}};
+
+async function load(){const r=await fetch('api/public/data');if(!r.ok)throw 0;P=await r.json();banner(P.site.notice||'');render()}
+(async()=>{try{await load()}catch{banner('Can\'t reach the building server. Retrying…');setTimeout(()=>location.reload(),8000)}})();
+addEventListener('hashchange',()=>{render();scrollTo(0,0)});
+
+/* ---------- photos ---------- */
+// Resize on the phone before upload: max 1600px JPEG keeps a photo around 300 KB.
+async function shrink(file){
+  let src;try{src=await createImageBitmap(file,{imageOrientation:'from-image'})}catch{src=await new Promise((ok,no)=>{const i=new Image();i.onload=()=>ok(i);i.onerror=no;i.src=URL.createObjectURL(file)})}
+  const k=Math.min(1,1600/Math.max(src.width,src.height)),c=document.createElement('canvas');c.width=Math.round(src.width*k);c.height=Math.round(src.height*k);
+  c.getContext('2d').drawImage(src,0,0,c.width,c.height);return new Promise(ok=>c.toBlob(ok,'image/jpeg',.82));
+}
+let PH=[]; // {id, url, busy}
+function photoBox(){return`<div class="photos" id="phs">${PH.map((p,i)=>`<div class="ph${p.busy?' busy':''}"><img src="${p.url}" alt="Photo ${i+1}"><button type="button" data-rmph="${i}" aria-label="Remove photo">×</button></div>`).join('')}${PH.length<8?`<label class="addph">Add photo<input type="file" accept="image/*" multiple id="phin"></label>`:''}</div>`}
+function redrawPh(){const b=$('#phs');if(b)b.outerHTML=photoBox()}
+document.addEventListener('change',async e=>{
+  if(e.target.id!=='phin')return;
+  for(const f of [...e.target.files].slice(0,8-PH.length)){
+    const p={id:'',url:URL.createObjectURL(f),busy:1};PH.push(p);redrawPh();
+    try{const blob=await shrink(f);const r=await fetch('api/public/photos',{method:'POST',headers:{'Content-Type':'image/jpeg'},body:blob});const j=await r.json();if(!r.ok)throw new Error(j.error);p.id=j.id;p.busy=0}
+    catch(err){PH=PH.filter(x=>x!==p);toast('That photo didn\'t upload. '+(err.message||''))}
+    redrawPh();
+  }
+});
+document.addEventListener('click',e=>{const b=e.target.closest('[data-rmph]');if(b){PH.splice(+b.dataset.rmph,1);redrawPh()}});
+
+/* ---------- views ---------- */
+function planMap(link){
+  const W=1191,H=842,cnt={};for(const i of P.open)cnt[i.roomId]=(cnt[i.roomId]||0)+1;
+  return`<div class="plan"><img src="plan.webp" alt="Floor plan">${sorted().filter(r=>r.plan&&r.plan.length===4).map(r=>{const[x,y,w,hh]=r.plan;return`<a href="${link(r)}" title="${h(r.name)}" aria-label="${h(r.name)}" style="left:${x/W*100}%;top:${y/H*100}%;width:${w/W*100}%;height:${hh/H*100}%"></a>`}).join('')}</div>`;
+}
+function roomList(link,extra=()=>''){
+  return grouped().map(([t,rs])=>`<h3 class="grp">${h(t)}</h3><div class="rlist">${rs.map(r=>`<a class="rbtn" href="${link(r)}"><span>${h(r.name)}</span><small>${extra(r)}</small></a>`).join('')}</div>`).join('');
+}
+function home(){
+  return`<div class="top"><div><h1>What do you need to do?</h1></div></div>
+  <div class="acts" style="margin-bottom:28px"><a class="btn pri big" href="#report">Report a problem</a><a class="btn big" href="#reset">Reset a room</a></div>
+  <p class="mut" style="margin-bottom:10px">Or tap a room on the plan.</p>${planMap(r=>'#r/'+r.id)}`;
+}
+function pickRoom(mode){
+  const link=r=>(mode==='reset'?'#reset/':'#r/')+r.id;
+  return`<div class="top"><div><div class="crumb"><a href="#">Home</a></div><h1>${mode==='reset'?'Which room are you resetting?':'Where is the problem?'}</h1></div></div>
+  ${planMap(link)}${roomList(link,r=>mode==='reset'?(r.reset.length?r.reset.length+' items':'no list yet'):'')}`;
+}
+function roomPage(r){
+  const open=P.open.filter(i=>i.roomId===r.id);
+  return`<div class="top"><div><div class="crumb"><a href="#">Home</a> / <a href="#report">Rooms</a></div><h1>${h(r.name)}</h1></div>
+  <div class="acts"><a class="btn pri" href="#new/${r.id}">Report a problem here</a>${r.reset.length?`<a class="btn" href="#reset/${r.id}">Reset this room</a>`:''}</div></div>
+  ${open.length?`<div class="sec"><h2>Already reported</h2><p class="mut" style="margin-bottom:10px">If your problem is here, there's no need to report it again.</p><div class="alist">${open.map(i=>`<div class="aitem"><div><h3>${h(i.title)}</h3><span class="mut mono">${h(i.ref)}${i.assetId&&asset(i.assetId)?' · '+h(asset(i.assetId).tag):''}</span></div><span class="pill${i.status==='progress'?' warn':''}">${i.status==='progress'?'Being fixed':'Reported'}</span></div>`).join('')}</div></div>`:'<p class="mut">No open problems reported in this room.</p>'}
+  ${r.reset.length?`<div class="sec" style="margin-top:30px"><h2>What should be in this room</h2><ul class="chk">${r.reset.map(it=>`<li><span>${h(it.item)}${it.note?`<br><small class="mut">${h(it.note)}</small>`:''}</span><span class="need">× ${h(it.qty)}</span></li>`).join('')}</ul></div>`:''}`;
+}
+function form(r,a){
+  const m=me(),assets=P.assets.filter(x=>x.roomId===r.id).sort((x,y)=>(x.tag||'').localeCompare(y.tag||''));
+  if(a&&!assets.includes(a))assets.unshift(a);
+  return`<div class="top"><div><div class="crumb"><a href="#">Home</a> / <a href="#r/${r.id}">${h(r.name)}</a></div><h1>Report a problem</h1></div></div>
+  <form class="form" id="rep" novalidate>
+  <label>Room<select id="r_room">${sorted().map(x=>`<option value="${x.id}"${x.id===r.id?' selected':''}>${h(x.name)}</option>`).join('')}</select></label>
+  <label>Which item? <select id="r_asset"><option value="">Not a specific item / not listed</option>${assets.map(x=>`<option value="${x.id}"${a&&x.id===a.id?' selected':''}>${h([x.tag,x.name].filter(Boolean).join(' · '))}</option>`).join('')}</select></label>
+  <label>What's wrong?<input id="r_title" maxlength="140" placeholder="e.g. Door won't latch, light flickering" required></label>
+  <label>Details<textarea id="r_desc" placeholder="Anything that helps us fix it: where exactly, when it started, is it safe to use?"></textarea></label>
+  <div><span class="mut" style="font-size:14px">How urgent?</span><div class="seg" role="radiogroup">${[['low','Can wait'],['normal','Normal'],['urgent','Urgent / unsafe']].map(([k,l])=>`<label><input type="radio" name="pri" value="${k}"${k==='normal'?' checked':''}><span>${l}</span></label>`).join('')}</div></div>
+  <div><span class="mut" style="font-size:14px">Photos</span>${photoBox()}</div>
+  <label>Your name<input id="r_who" value="${h(m.name)}" autocomplete="name"></label>
+  <label>Phone or email, if we need to ask you something<input id="r_contact" value="${h(m.contact)}"></label>
+  <div class="acts"><button class="btn pri big" id="r_go">Send report</button><a class="btn" href="#r/${r.id}">Cancel</a></div>
+  </form>`;
+}
+let RS=[];
+function resetPage(r){
+  if(!r.reset.length)return`<div class="top"><div><div class="crumb"><a href="#">Home</a> / <a href="#reset">Reset</a></div><h1>${h(r.name)}</h1></div></div><div class="empty">There's no reset list for this room yet. An admin can add one.</div>`;
+  if(RS.length!==r.reset.length)RS=r.reset.map(()=>'');
+  return`<div class="top"><div><div class="crumb"><a href="#">Home</a> / <a href="#reset">Reset</a></div><h1>Reset ${h(r.name)}</h1><p class="mut">Put the room back to this list, then count what's there.</p></div></div>
+  <form class="form" id="rsf" novalidate style="max-width:760px">
+  <div class="acts"><button type="button" class="btn sm" data-all>Everything is here</button></div>
+  <ul class="chk">${r.reset.map((it,i)=>{const v=RS[i],bad=v!==''&&+v<+it.qty;return`<li class="${bad?'bad':''}"><span>${h(it.item)}${it.note?`<br><small class="mut">${h(it.note)}</small>`:''}<br><span class="need">should be ${h(it.qty)}</span></span><span class="q"><button type="button" data-dec="${i}" aria-label="One fewer">−</button><input inputmode="numeric" aria-label="How many ${h(it.item)}" data-n="${i}" value="${h(v)}" placeholder="?"><button type="button" data-inc="${i}" aria-label="One more">+</button><button type="button" data-ok="${i}" aria-label="All here" title="All here">✓</button></span></li>`}).join('')}</ul>
+  <label>Notes<textarea id="rs_notes" placeholder="Anything moved, damaged or extra?"></textarea></label>
+  <div><span class="mut" style="font-size:14px">Photos (optional)</span>${photoBox()}</div>
+  <label>Your name<input id="rs_who" value="${h(me().name)}"></label>
+  <div class="acts"><button class="btn pri big">Finish reset</button><a class="btn" href="#reset">Cancel</a></div></form>`;
+}
+function render(){
+  if(!P)return;
+  const k=location.hash.slice(1),[a,b]=k.split('/');
+  for(const n of document.querySelectorAll('#nav a'))n.classList.toggle('on',n.getAttribute('href')==='#'+(a==='new'||a==='r'||a==='a'?'report':a));
+  let v;
+  if(a!=='new'&&a!=='a'&&a!=='reset')PH=[];
+  if(a==='report')v=pickRoom('report');
+  else if(a==='reset'&&!b)v=pickRoom('reset');
+  else if(a==='reset'&&room(b))v=resetPage(room(b));
+  else if(a==='r'&&room(b))v=roomPage(room(b));
+  else if(a==='new'&&room(b))v=form(room(b));
+  else if(a==='a'&&asset(b)){const x=asset(b);v=room(x.roomId)?form(room(x.roomId),x):pickRoom('report')}
+  else if(a==='done')v=`<div class="done"><h1>Thanks, that's reported.</h1><b>${h(decodeURIComponent(b||''))}</b><p class="mut">Quote this reference if you chase it up.</p><div class="acts" style="justify-content:center;margin-top:24px"><a class="btn pri" href="#report">Report another</a><a class="btn" href="#">Done</a></div></div>`;
+  else if(a==='resetdone')v=`<div class="done"><h1>Reset recorded.</h1>${b&&b!=='0'?`<p>Missing items have been reported as <b>${h(decodeURIComponent(b))}</b>.</p>`:'<p class="mut">Everything was in place.</p>'}<div class="acts" style="justify-content:center;margin-top:24px"><a class="btn pri" href="#reset">Reset another room</a><a class="btn" href="#">Done</a></div></div>`;
+  else v=home();
+  if(a!=='reset'||!b)RS=[];
+  $('#view').innerHTML=v;
+}
+const remember=(name,contact)=>localStorage.setItem('nsb-me',JSON.stringify({...me(),name,...(contact!=null?{contact}:{})}));
+
+document.addEventListener('change',e=>{if(e.target.id!=='r_room')return;const id=e.target.value;history.replaceState(null,'','#new/'+id);
+  $('#r_asset').innerHTML='<option value="">Not a specific item / not listed</option>'+P.assets.filter(x=>x.roomId===id).sort((x,y)=>(x.tag||'').localeCompare(y.tag||'')).map(x=>`<option value="${x.id}">${h([x.tag,x.name].filter(Boolean).join(' · '))}</option>`).join('')});
+document.addEventListener('input',e=>{const n=e.target.dataset.n;if(n!=null){RS[+n]=e.target.value.replace(/\D/g,'');const li=e.target.closest('li'),r=room(location.hash.split('/')[1]);li.classList.toggle('bad',RS[+n]!==''&&+RS[+n]<+r.reset[+n].qty)}});
+document.addEventListener('click',e=>{
+  const t=e.target.closest('[data-inc],[data-dec],[data-ok],[data-all]');if(!t)return;
+  const r=room(location.hash.split('/')[1]);if(!r)return;
+  const keep=()=>{const notes=$('#rs_notes')?.value,who=$('#rs_who')?.value;render();if(notes!=null)$('#rs_notes').value=notes;if(who!=null)$('#rs_who').value=who};
+  if(t.dataset.all!=null)RS=r.reset.map(it=>String(it.qty));
+  else{const i=+(t.dataset.inc??t.dataset.dec??t.dataset.ok),cur=+RS[i]||0;
+    RS[i]=String(t.dataset.ok!=null?r.reset[i].qty:t.dataset.inc!=null?cur+1:Math.max(0,cur-1));}
+  keep();
+});
+document.addEventListener('submit',async e=>{
+  e.preventDefault();
+  if(PH.some(p=>p.busy)){toast('Wait for the photos to finish uploading.');return}
+  const btn=e.target.querySelector('button:not([type=button])');
+  if(e.target.id==='rep'){
+    const body={roomId:$('#r_room').value,assetId:$('#r_asset').value,title:$('#r_title').value.trim(),desc:$('#r_desc').value.trim(),priority:(document.querySelector('[name=pri]:checked')||{}).value,photos:PH.map(p=>p.id),reporter:$('#r_who').value.trim(),contact:$('#r_contact').value.trim()};
+    if(!body.title){$('#r_title').focus();toast('Say what the problem is.');return}
+    btn.disabled=true;
+    try{const r=await fetch('api/public/report',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});const j=await r.json();if(!r.ok)throw new Error(j.error);
+      remember(body.reporter,body.contact);PH=[];await load().catch(()=>{});location.hash='done/'+encodeURIComponent(j.ref)}
+    catch(err){toast('Couldn\'t send. '+(err.message||'Try again.'));btn.disabled=false}
+  }
+  if(e.target.id==='rsf'){
+    const r=room(location.hash.split('/')[1]);
+    const unset=RS.findIndex(v=>v==='');
+    if(unset>=0){toast(`Count "${r.reset[unset].item}" first (or tap ✓ if they're all there).`);e.target.querySelector(`[data-n="${unset}"]`).focus();return}
+    btn.disabled=true;
+    const body={roomId:r.id,checks:RS.map(v=>({found:+v})),notes:$('#rs_notes').value.trim(),by:$('#rs_who').value.trim(),photos:PH.map(p=>p.id)};
+    try{const x=await fetch('api/public/reset',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});const j=await x.json();if(!x.ok)throw new Error(j.error);
+      remember(body.by);PH=[];RS=[];await load().catch(()=>{});location.hash='resetdone/'+(j.ref?encodeURIComponent(j.ref):'0')}
+    catch(err){toast('Couldn\'t save. '+(err.message||'Try again.'));btn.disabled=false}
+  }
+});
+}
+</script>
+</body></html>

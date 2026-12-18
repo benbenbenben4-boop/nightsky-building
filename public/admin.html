@@ -1,0 +1,441 @@
+<!DOCTYPE html>
+<html lang="en-GB"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Nightsky building admin</title>
+<meta name="theme-color" content="#f8a81b">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link href="https://fonts.googleapis.com/css2?family=Jost:wght@300;400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/style.css">
+<style id="pagesz">@page{size:A4;margin:0}</style>
+<script src="/vendor/qrcode.js"></script>
+<script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script>
+</head><body>
+<header class="hdr"><div class="wrap">
+<a class="logo" href="#dash" aria-label="Nightsky Studios building admin"><img src="/logo.png" alt="Nightsky Studios" onerror="this.parentNode.classList.add('txt')"><b>nightsky</b><i>studios</i></a>
+<span class="app">building admin</span>
+<nav id="nav"><a href="#dash">overview</a><a href="#issues">issues</a><a href="#rooms">rooms</a><a href="#assets">assets</a><a href="#pat">PAT testing</a><a href="#resets">resets</a><a href="#settings">settings</a></nav>
+<button class="btn pri" data-act="newissue">Log issue</button>
+</div></header>
+<div id="banner">Connecting to the building database…</div>
+<main class="page"><div class="wrap" id="view"></div></main>
+<div id="print"></div>
+<dialog id="dlg"><form id="frm" method="dialog" novalidate><div class="dh"><h2 id="ft"></h2></div><div class="fgrid" id="ff"></div><div class="dfoot"><button type="button" class="btn" id="fc">Cancel</button><button class="btn pri" id="fsub">Save</button></div></form></dialog>
+<div id="toast" role="status"></div>
+<script>
+{
+const $=s=>document.querySelector(s);
+const h=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const num=v=>{const n=parseFloat(v);return isFinite(n)?n:0};
+const pad=n=>String(n).padStart(2,'0');
+const isoD=d=>`${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}`;
+const today=()=>isoD(new Date());
+const pd=s=>{const[y,m,d]=String(s).slice(0,10).split('-').map(Number);return new Date(y,m-1,d)};
+const fd=s=>s?pd(s).toLocaleDateString('en-GB',{day:'numeric',month:'short',year:'numeric'}):'';
+const ft=s=>s?new Date(s).toLocaleString('en-GB',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'}):'';
+const addMonths=(s,n)=>{const d=pd(s);const day=d.getDate();d.setDate(1);d.setMonth(d.getMonth()+n);d.setDate(Math.min(day,new Date(d.getFullYear(),d.getMonth()+1,0).getDate()));return isoD(d)};
+const daysTo=s=>Math.round((pd(s)-pd(today()))/864e5);
+const now=()=>new Date().toISOString();
+const ago=t=>{if(!t)return'';const d=Math.floor((Date.now()-new Date(t).getTime())/864e5);return d<=0?'today':d===1?'1 day ago':d+' days ago'};
+const banner=t=>{$('#banner').textContent=t};
+let tt;const toast=t=>{const e=$('#toast');e.textContent=t;clearTimeout(tt);tt=setTimeout(()=>e.textContent='',3200)};
+
+const ST=[['open','Reported','#f8a81b'],['progress','In progress','#111111'],['waiting','Waiting on parts / contractor','#9cbbe0'],['resolved','Resolved','#7cc38b']];
+const SN=Object.fromEntries(ST.map(s=>[s[0],s[1]])),SC=Object.fromEntries(ST.map(s=>[s[0],s[2]]));
+const PRI=[['urgent','Urgent'],['normal','Normal'],['low','Can wait']],PN=Object.fromEntries(PRI);
+const tag=s=>`<span class="tag${s==='progress'?' dk':''}" style="--c:${SC[s]||'#d8d2c4'}">${h(SN[s]||s)}</span>`;
+const ptag=p=>p==='urgent'?'<span class="pill hot">Urgent</span>':p==='low'?'<span class="pill">Can wait</span>':'';
+const TYPES=['Studio','Workshop','Green room','Multifunction room','WC','Kitchenette','Office','Storage','Corridor','Outside','Other'];
+const CATS=['Door','Window','Table','Chair','Sofa','Light','Electrical','Appliance','AV','Furniture','Fixture','Plumbing','Heating / AC','Fire safety','Signage','Other'];
+const DEF={name:'Nightsky Studios',publicUrl:'',clientNotice:'',tagPrefix:'NS-',patMonths:12,labelLayout:'L7160'};
+
+const dlg=$('#dlg');
+const D={rooms:{},assets:{},issues:{},pat:{},resets:{}};let CFG={};
+const COLS=Object.keys(D);let db=null,REV=-1;
+const UI={issueQ:'',issueSt:'active',issueRoom:'',assetQ:'',assetRoom:'',assetCat:'',patF:'',sel:new Set()};
+const cfg=()=>({...DEF,...CFG});
+const L=c=>Object.entries(D[c]).map(([id,v])=>({...v,id}));
+const room=id=>D.rooms[id]?{...D.rooms[id],id}:null;
+const rname=id=>D.rooms[id]?.name||'No room';
+const aname=a=>a?[a.tag,a.name].filter(Boolean).join(' · '):'';
+const rooms=()=>L('rooms').sort((a,b)=>(a.order??999)-(b.order??999)||(a.name||'').localeCompare(b.name||'',undefined,{numeric:true}));
+const roomIssues=(rid,open=true)=>L('issues').filter(i=>i.roomId===rid&&(open?i.status!=='resolved':true));
+const openIssues=()=>L('issues').filter(i=>i.status!=='resolved');
+const assetIssues=aid=>L('issues').filter(i=>i.assetId===aid).sort((a,b)=>(b.createdAt||'').localeCompare(a.createdAt||''));
+const patTests=aid=>L('pat').filter(t=>t.assetId===aid).sort((a,b)=>(b.date||'').localeCompare(a.date||'')||(b.createdAt||'').localeCompare(a.createdAt||''));
+const patInfo=a=>{const t=patTests(a.id)[0],m=num(a.patMonths)||num(cfg().patMonths)||12;
+  if(!t)return{last:null,next:'',state:'never',label:'Never tested',cls:'hot'};
+  const next=addMonths(t.date,m),d=daysTo(next);
+  if(t.result==='Fail')return{last:t,next,state:'fail',label:'Failed '+fd(t.date),cls:'hot'};
+  if(d<0)return{last:t,next,state:'overdue',label:'Overdue since '+fd(next),cls:'hot'};
+  if(d<=30)return{last:t,next,state:'due',label:'Due '+fd(next),cls:'warn'};
+  return{last:t,next,state:'ok',label:'Next '+fd(next),cls:'ok'}};
+const lastReset=rid=>L('resets').filter(r=>r.roomId===rid).sort((a,b)=>(b.createdAt||'').localeCompare(a.createdAt||''))[0];
+const base=()=>(cfg().publicUrl||location.origin).replace(/\/+$/,'');
+
+/* ---------- data ---------- */
+const fail=e=>{toast('Couldn\'t save. '+(e&&e.message||'Try again.'));return false};
+const need=()=>{if(!db){toast('Not connected to the server yet.');return false}return true};
+async function call(method,url,body){const r=await fetch(url,{method,headers:{'Content-Type':'application/json'},body:body?JSON.stringify(body):undefined});
+  const j=await r.json().catch(()=>({}));if(!r.ok)throw{message:j.error||('Server said '+r.status)};if(j.rev!=null)REV=j.rev;return j}
+const local=(c,id,data)=>{if(c==='config'){CFG=data?{...data}:{}}else{const o={...D[c]};if(data)o[id]=data;else delete o[id];D[c]=o}render()};
+const save=async(c,id,data)=>{if(!need())return false;try{const j=await call('PUT',`/api/${c}/${id}`,data);local(c,id,j.doc);return true}catch(e){return fail(e)}};
+const patch=async(c,id,data)=>{if(!need())return false;try{const j=await call('PATCH',`/api/${c}/${id}`,data);local(c,id,j.doc);return true}catch(e){return fail(e)}};
+const remove=async(c,id)=>{if(!need())return false;try{await call('DELETE',`/api/${c}/${id}`);local(c,id,null);return true}catch(e){return fail(e)}};
+const newId=()=>Array.from(crypto.getRandomValues(new Uint8Array(10)),b=>b.toString(16).padStart(2,'0')).join('');
+
+async function pull(){const j=await call('GET','/api/all');for(const c of COLS)D[c]=j.data[c]||{};CFG=j.data.config?.main||{};db=true;banner('');render()}
+(async()=>{
+  let fails=0;
+  try{await pull()}catch(e){banner('Can\'t reach the building server. Retrying…')}
+  setInterval(async()=>{if(document.hidden)return;try{const r=await fetch('/api/rev').then(x=>x.json());if(!db||r.rev!==REV){if(dlg.open||document.activeElement?.closest('#view input,#view textarea,#view select'))return;await pull()}fails=0}catch(e){if(++fails>1)banner('Lost connection to the building server. Changes won\'t save until it\'s back.')}},4000);
+})();
+
+/* ---------- photos ---------- */
+async function shrink(file){
+  let src;try{src=await createImageBitmap(file,{imageOrientation:'from-image'})}catch{src=await new Promise((ok,no)=>{const i=new Image();i.onload=()=>ok(i);i.onerror=no;i.src=URL.createObjectURL(file)})}
+  const k=Math.min(1,1600/Math.max(src.width,src.height)),c=document.createElement('canvas');c.width=Math.round(src.width*k);c.height=Math.round(src.height*k);
+  c.getContext('2d').drawImage(src,0,0,c.width,c.height);return new Promise(ok=>c.toBlob(ok,'image/jpeg',.82));
+}
+async function upload(files){const ids=[];for(const f of files){try{const r=await fetch('/api/photos',{method:'POST',headers:{'Content-Type':'image/jpeg'},body:await shrink(f)});const j=await r.json();if(!r.ok)throw new Error(j.error);ids.push(j.id)}catch(e){toast('A photo didn\'t upload. '+(e.message||''))}}return ids}
+const photoGrid=ids=>(ids||[]).length?`<div class="photos">${ids.map((p,i)=>`<a href="/photos/${h(p)}.jpg" target="_blank" rel="noopener"><img src="/photos/${h(p)}.jpg" alt="Photo ${i+1}" loading="lazy"></a>`).join('')}</div>`:'';
+
+/* ---------- forms ---------- */
+let FORM=null;
+function field(f,v){
+  const id='f_'+f.k,req=f.req?' required':'',w=f.w?' class="w"':'';
+  if(f.t==='note')return`<p class="w">${f.l}</p>`;
+  if(f.t==='textarea')return`<label${w}>${h(f.l)}<textarea id="${id}" placeholder="${h(f.ph||'')}"${req}>${h(v)}</textarea></label>`;
+  if(f.t==='select')return`<label${w}>${h(f.l)}<select id="${id}"${req}>${f.opts.map(([k,l])=>`<option value="${h(k)}"${String(k)===String(v??'')?' selected':''}>${h(l)}</option>`).join('')}</select></label>`;
+  if(f.t==='check')return`<label${w} style="display:flex;gap:10px;align-items:center;color:var(--ink)"><input type="checkbox" id="${id}"${v?' checked':''} style="width:20px;min-height:20px;accent-color:var(--ord)">${h(f.l)}</label>`;
+  if(f.t==='photos')return`<label class="w">${h(f.l)}<input type="file" id="${id}" accept="image/*" multiple></label>`;
+  if(f.t==='list')return`<datalist id="${id}_dl">${f.opts.map(o=>`<option value="${h(o)}">`).join('')}</datalist><label${w}>${h(f.l)}<input id="${id}" list="${id}_dl" value="${h(v)}" placeholder="${h(f.ph||'')}"${req}></label>`;
+  return`<label${w}>${h(f.l)}<input id="${id}" type="${f.t||'text'}" value="${h(v)}" placeholder="${h(f.ph||'')}"${f.t==='number'?` step="${f.step||'any'}" inputmode="decimal"`:''}${req}>${f.help?`<span class="help">${h(f.help)}</span>`:''}</label>`;
+}
+function openForm(o){
+  FORM=o;$('#ft').textContent=o.title;$('#fsub').textContent=o.submit||'Save';$('#fsub').className='btn '+(o.danger?'danger':'pri');
+  $('#ff').innerHTML=o.fields.map(f=>field(f,(o.values||{})[f.k])).join('');
+  dlg.showModal();const first=$('#ff input,#ff select,#ff textarea');if(first&&!o.danger)first.focus();
+}
+async function readForm(){
+  const v={};for(const f of FORM.fields){const el=$('#f_'+f.k);if(!el)continue;
+    if(f.t==='number')v[f.k]=el.value===''?'':num(el.value);
+    else if(f.t==='check')v[f.k]=el.checked;
+    else if(f.t==='photos')v[f.k]=el.files.length?await upload([...el.files]):[];
+    else v[f.k]=el.value.trim();}
+  return v;
+}
+$('#frm').addEventListener('submit',async e=>{e.preventDefault();if(!FORM)return;
+  for(const f of FORM.fields)if(f.req){const el=$('#f_'+f.k);if(el&&!el.value.trim()){el.focus();toast(f.l+' is needed.');return}}
+  const b=$('#fsub');b.disabled=true;const ok=await FORM.onSave(await readForm());b.disabled=false;if(ok!==false){dlg.close();FORM=null}});
+$('#fc').addEventListener('click',()=>{dlg.close();FORM=null});
+const ask=(title,text,yes,fn)=>openForm({title,fields:[{t:'note',l:h(text)}],submit:yes,danger:true,onSave:fn});
+
+/* ---------- record forms ---------- */
+const roomOpts=(blank)=>[...(blank?[['',blank]]:[]),...rooms().map(r=>[r.id,r.name])];
+const assetOpts=rid=>[['','Not a specific item'],...L('assets').filter(a=>!rid||a.roomId===rid).sort((a,b)=>(a.tag||'').localeCompare(b.tag||'')).map(a=>[a.id,aname(a)])];
+const nextTag=()=>{const p=cfg().tagPrefix;let m=0;for(const a of L('assets')){if((a.tag||'').startsWith(p)){const x=parseInt(a.tag.slice(p.length),10);if(x>m)m=x}}return n=>p+String(m+n).padStart(4,'0')};
+function issueForm(i={},after){
+  openForm({title:i.id?'Edit issue':'Log an issue',values:{priority:'normal',status:'open',...i},fields:[
+    {k:'roomId',l:'Room',t:'select',opts:roomOpts(),req:1},{k:'assetId',l:'Item',t:'select',opts:assetOpts(i.roomId)},
+    {k:'title',l:'What\'s wrong',req:1,w:1},{k:'desc',l:'Details',t:'textarea',w:1},
+    {k:'priority',l:'Priority',t:'select',opts:PRI},{k:'status',l:'Status',t:'select',opts:ST.map(s=>[s[0],s[1]])},
+    {k:'reporter',l:'Reported by'},{k:'contact',l:'Contact'},
+    {k:'assignee',l:'Assigned to',ph:'Who\'s fixing it'},{k:'due',l:'Fix by',t:'date'},
+    {k:'newPhotos',l:'Add photos',t:'photos'}],
+    onSave:async v=>{const id=i.id||newId();const{newPhotos,...rest}=v;const old=D.issues[id]||{};
+      const doc={...old,...rest,photos:[...(old.photos||[]),...(newPhotos||[])],createdAt:old.createdAt||now(),source:old.source||'admin',log:old.log||[]};
+      if(rest.status==='resolved'&&old.status!=='resolved')doc.resolvedAt=now();if(rest.status!=='resolved')delete doc.resolvedAt;
+      if(old.status&&old.status!==rest.status)doc.log=[...doc.log,{t:now(),text:'Status: '+SN[rest.status]}];
+      const ok=await save('issues',id,doc);if(ok){toast(i.id?'Issue saved':'Issue logged');after?after(id):location.hash='issue-'+id}return ok}});
+  $('#f_roomId').addEventListener('change',e=>{const s=$('#f_assetId');s.innerHTML=assetOpts(e.target.value).map(([k,l])=>`<option value="${h(k)}">${h(l)}</option>`).join('')});
+}
+function roomForm(r={}){
+  openForm({title:r.id?'Edit room':'New room',values:{...r,planTxt:(r.plan||[]).join(', ')},fields:[
+    {k:'name',l:'Room name',req:1},{k:'type',l:'Type',t:'list',opts:TYPES},
+    {k:'order',l:'Sort order',t:'number',help:'Lower numbers list first.'},{k:'planTxt',l:'Position on plan (x, y, width, height)',help:'Easier: use "Draw on plan" on the room page.'},
+    {k:'notes',l:'Notes',t:'textarea',w:1}],
+    onSave:async v=>{const id=r.id||newId();const{planTxt,...rest}=v;const p=planTxt.split(/[ ,]+/).filter(Boolean).map(Number);
+      const ok=await save('rooms',id,{...D.rooms[id],...rest,plan:p.length===4&&p.every(isFinite)?p:null,reset:D.rooms[id]?.reset||[],createdAt:r.createdAt||now()});
+      if(ok){toast(r.id?'Room saved':'Room added');location.hash='room-'+id}return ok}});
+}
+function assetForm(a={},after){
+  const t=nextTag();
+  openForm({title:a.id?'Edit asset':'New asset',values:{tag:t(1),...a},fields:[
+    {k:'tag',l:'Asset tag',req:1},{k:'name',l:'Name',req:1,ph:'e.g. Fire door, Trestle table'},
+    {k:'category',l:'Category',t:'list',opts:CATS},{k:'roomId',l:'Room',t:'select',opts:roomOpts('No room / stores')},
+    {k:'make',l:'Make / model'},{k:'serial',l:'Serial number'},
+    {k:'pat',l:'Needs PAT testing',t:'check'},{k:'patMonths',l:'PAT every (months)',t:'number',ph:String(cfg().patMonths),help:'Blank uses the default from settings.'},
+    {k:'notes',l:'Notes',t:'textarea',w:1}],
+    onSave:async v=>{const dup=L('assets').find(x=>x.id!==a.id&&x.tag===v.tag);if(dup){toast(`Tag ${v.tag} is already used by ${dup.name||'another asset'}.`);return false}
+      const id=a.id||newId();const ok=await save('assets',id,{...D.assets[id],...v,createdAt:a.createdAt||now()});
+      if(ok){toast(a.id?'Asset saved':'Asset added');after?after(id):location.hash='asset-'+id}return ok}});
+}
+function bulkForm(rid=''){
+  openForm({title:'Add several assets',values:{roomId:rid,count:1},fields:[
+    {k:'name',l:'Name',req:1,ph:'e.g. Chair'},{k:'category',l:'Category',t:'list',opts:CATS},
+    {k:'roomId',l:'Room',t:'select',opts:roomOpts('No room / stores')},{k:'count',l:'How many',t:'number',step:1},
+    {k:'pat',l:'Needs PAT testing',t:'check'},
+    {k:'note',t:'note',l:'Each one gets its own tag number so you can print and stick them on.'}],
+    onSave:async v=>{const n=Math.max(1,Math.min(200,Math.round(num(v.count))));const t=nextTag();UI.sel=new Set();
+      for(let k=1;k<=n;k++){const id=newId();const ok=await save('assets',id,{tag:t(k),name:n>1?`${v.name} ${k}`:v.name,category:v.category,roomId:v.roomId,pat:v.pat,createdAt:now()});if(!ok)return false;UI.sel.add(id)}
+      toast(`${n} assets added and selected for printing`);location.hash='assets';return true}});
+}
+function patForm(a,t={}){
+  openForm({title:`PAT test: ${aname(a)}`,values:{date:today(),result:'Pass',tester:localStorage.getItem('nsb-tester')||'',logIssue:true,...t},fields:[
+    {k:'date',l:'Date tested',t:'date',req:1},{k:'result',l:'Result',t:'select',opts:[['Pass','Pass'],['Fail','Fail']]},
+    {k:'tester',l:'Tested by'},{k:'cls',l:'Class',t:'select',opts:[['','—'],['I','Class I'],['II','Class II']]},
+    {k:'notes',l:'Notes / readings',t:'textarea',w:1},
+    ...(t.id?[]:[{k:'logIssue',l:'If it fails, log an issue for the room',t:'check',w:1}])],
+    onSave:async v=>{const{logIssue,...rest}=v;const id=t.id||newId();localStorage.setItem('nsb-tester',v.tester);
+      const ok=await save('pat',id,{...D.pat[id],...rest,assetId:a.id,createdAt:t.createdAt||now()});if(!ok)return false;
+      if(!t.id&&logIssue&&v.result==='Fail')await save('issues',newId(),{roomId:a.roomId||'',assetId:a.id,title:`Failed PAT test: ${a.name||a.tag}`,desc:v.notes,priority:'urgent',status:'open',reporter:v.tester,source:'pat',photos:[],log:[],createdAt:now()});
+      toast('PAT test recorded');return true}});
+}
+
+/* ---------- labels ---------- */
+const LAYOUTS={
+  L7160:{n:'A4 sheet, 21 per page (63.5 × 38.1 mm, e.g. Avery L7160)',page:[210,297],cols:3,rows:7,w:63.5,h:38.1,top:15.15,left:7.25,gx:2.5,gy:0,fs:9},
+  L7163:{n:'A4 sheet, 14 per page (99.1 × 38.1 mm, e.g. Avery L7163)',page:[210,297],cols:2,rows:7,w:99.1,h:38.1,top:15.15,left:4.65,gx:2.5,gy:0,fs:11},
+  L7651:{n:'A4 sheet, 65 per page (38.1 × 21.2 mm, e.g. Avery L7651)',page:[210,297],cols:5,rows:13,w:38.1,h:21.2,top:10.7,left:4.75,gx:2.5,gy:0,fs:6,small:1},
+  R6229:{n:'Label printer roll, 62 × 29 mm (e.g. Brother DK-11209)',page:[62,29],cols:1,rows:1,w:62,h:29,top:0,left:0,gx:0,gy:0,fs:8},
+  R5025:{n:'Label printer roll, 50 × 25 mm',page:[50,25],cols:1,rows:1,w:50,h:25,top:0,left:0,gx:0,gy:0,fs:7,small:1},
+};
+const qrSvg=url=>{const q=qrcode(0,'M');q.addData(url);q.make();return q.createSvgTag({cellSize:1,margin:0,scalable:true})};
+function labelHtml(item,lay){
+  const pad=lay.small?1.5:2.5,qs=lay.h-pad*2,url=item.kind==='room'?`${base()}/#r/${item.id}`:`${base()}/#a/${item.id}`;
+  const top=item.kind==='room'?'ROOM':item.tag,mid=item.kind==='room'?item.name:item.name,sub=item.kind==='room'?item.type:rname(item.roomId);
+  return`<div class="lab" style="width:${lay.w}mm;height:${lay.h}mm;padding:${pad}mm;font-size:${lay.fs}pt"><div class="qr" style="width:${qs}mm;height:${qs}mm">${qrSvg(url)}</div><div class="tx">${lay.small?'':'<span class="bar">NIGHTSKY</span>'}<span class="tg" style="font-size:1.25em">${h(top)}</span><span class="nm">${h(mid)}</span>${lay.small?'':`<span class="rm">${h(sub||'')}</span><span class="ft" style="font-size:.8em">Scan to report a problem</span>`}</div></div>`;
+}
+function printLabels(items,layKey,skip=0,copies=1){
+  const lay=LAYOUTS[layKey]||LAYOUTS.L7160,per=lay.cols*lay.rows,all=[...Array(skip).fill(null)];
+  for(const it of items)for(let c=0;c<copies;c++)all.push(it);
+  const pages=[];for(let i=0;i<all.length;i+=per)pages.push(all.slice(i,i+per));
+  $('#pagesz').textContent=`@page{size:${lay.page[0]}mm ${lay.page[1]}mm;margin:0}`;
+  $('#print').innerHTML=pages.map(p=>`<div class="sheet" style="width:${lay.page[0]}mm;height:${lay.page[1]}mm;padding:${lay.top}mm 0 0 ${lay.left}mm;grid-template-columns:repeat(${lay.cols},${lay.w}mm);grid-auto-rows:${lay.h}mm;column-gap:${lay.gx}mm;row-gap:${lay.gy}mm;overflow:hidden">${p.map(it=>it?labelHtml(it,lay):'<div></div>').join('')}</div>`).join('');
+  setTimeout(()=>print(),150);
+}
+function printDoc(html){$('#pagesz').textContent='@page{size:A4;margin:0}';$('#print').innerHTML=`<div class="printdoc">${html}</div>`;setTimeout(()=>print(),100)}
+let LABELS=[];
+function labelsForm(items){
+  if(!items.length){toast('Select some assets first.');return}
+  LABELS=items;const c=cfg();
+  openForm({title:`Print ${items.length} tag${items.length>1?'s':''}`,values:{layout:c.labelLayout,skip:0,copies:1},fields:[
+    {k:'layout',l:'Label type',t:'select',opts:Object.entries(LAYOUTS).map(([k,v])=>[k,v.n]),w:1},
+    {k:'skip',l:'Labels already used on the first sheet',t:'number',step:1,help:'Starts printing after this many.'},{k:'copies',l:'Copies of each',t:'number',step:1},
+    {k:'note',t:'note',l:`<span class="mut">Preview:</span><div class="labprev" id="labprev"></div><span class="help">QR codes open ${h(base())}. Change it in settings if phones reach the app at a different address. Print at 100% / "actual size".</span>`}],
+    submit:'Print',onSave:v=>{if(v.layout!==c.labelLayout)patchCfg({labelLayout:v.layout});printLabels(LABELS,v.layout,Math.max(0,Math.round(num(v.skip))),Math.max(1,Math.round(num(v.copies))||1));return true}});
+  const prev=()=>{const lay=LAYOUTS[$('#f_layout').value];$('#labprev').innerHTML=LABELS.slice(0,3).map(i=>labelHtml(i,lay)).join('')};
+  $('#f_layout').addEventListener('change',prev);prev();
+}
+const patchCfg=async v=>{try{const j=await call('PUT','/api/config/main',{...CFG,...v});CFG=j.doc;return true}catch(e){return fail(e)}};
+
+/* ---------- floor plan ---------- */
+const PW=1191,PH=842;
+function planMap(link,count){
+  return`<div class="plan"><img src="/plan.webp" alt="Floor plan">${rooms().filter(r=>r.plan&&r.plan.length===4).map(r=>{const[x,y,w,hh]=r.plan,n=count(r);return`<a href="${link(r)}" title="${h(r.name)}${n.n?` · ${n.n} open`:''}" aria-label="${h(r.name)}" style="left:${x/PW*100}%;top:${y/PH*100}%;width:${w/PW*100}%;height:${hh/PH*100}%">${n.n?`<span class="n${n.u?'':' u'}">${n.n}</span>`:''}</a>`}).join('')}</div>`;
+}
+const issueCount=r=>{const o=roomIssues(r.id);return{n:o.length,u:o.some(i=>i.priority==='urgent')}};
+
+/* ---------- views ---------- */
+const empty=(t,btn='')=>`<div class="empty">${t}${btn?`<br>${btn}`:''}</div>`;
+function issueRows(list,showRoom=true){
+  if(!list.length)return empty('No issues here.');
+  return`<div class="scroll"><table class="stack"><thead><tr><th>Ref</th><th>Issue</th>${showRoom?'<th>Room</th>':''}<th>Item</th><th>Status</th><th>Reported</th></tr></thead><tbody>${list.map(i=>`<tr class="go" data-go="issue-${i.id}"><td class="mono">${h(i.ref)}</td><td>${h(i.title)} ${ptag(i.priority)}${(i.photos||[]).length?` <span class="mut" title="Has photos">📷${i.photos.length}</span>`:''}</td>${showRoom?`<td>${h(rname(i.roomId))}</td>`:''}<td>${h(D.assets[i.assetId]?.tag||'')}</td><td>${tag(i.status)}</td><td>${ago(i.createdAt)}</td></tr>`).join('')}</tbody></table></div>`;
+}
+const byNewest=(a,b)=>(a.priority==='urgent')-(b.priority==='urgent')?(b.priority==='urgent')-(a.priority==='urgent'):(b.createdAt||'').localeCompare(a.createdAt||'');
+function vDash(){
+  const open=openIssues(),urgent=open.filter(i=>i.priority==='urgent'),pat=L('assets').filter(a=>a.pat).map(patInfo);
+  const overdue=pat.filter(p=>['never','overdue','fail'].includes(p.state)).length,due=pat.filter(p=>p.state==='due').length;
+  const wk=Date.now()-7*864e5,missing=L('resets').filter(r=>r.missing&&new Date(r.createdAt)>wk).length;
+  return`<div class="top"><div><h1>${h(cfg().name)} building</h1></div><div class="acts"><a class="btn" href="/" target="_blank">Open the client app</a></div></div>
+  <div class="stats"><a class="stat${open.length?' hot':''}" href="#issues" style="text-decoration:none"><b>${open.length}</b><span>open issues</span></a><a class="stat${urgent.length?' hot':''}" href="#issues" style="text-decoration:none"><b>${urgent.length}</b><span>urgent</span></a><a class="stat${overdue?' hot':''}" href="#pat" style="text-decoration:none"><b>${overdue}</b><span>PAT overdue or untested</span></a><a class="stat" href="#pat" style="text-decoration:none"><b>${due}</b><span>PAT due in 30 days</span></a></div>
+  <div class="g2"><div class="sec"><div class="sech"><h2>Open issues by room</h2></div>${planMap(r=>'#room-'+r.id,issueCount)}<div class="legend"><span><span class="plan" style="display:inline;background:none"><span class="n" style="display:inline-grid">3</span></span> has urgent issues</span><span><span class="plan" style="display:inline;background:none"><span class="n u" style="display:inline-grid">2</span></span> open issues</span></div></div>
+  <div class="sec"><div class="sech"><h2>Latest</h2><a class="btn sm" href="#issues">All issues</a></div>${open.length?`<div class="alist">${open.sort(byNewest).slice(0,8).map(i=>`<a class="aitem" href="#issue-${i.id}"><div><h3>${h(i.title)}</h3><span class="mut" style="font-size:14px">${h(rname(i.roomId))} · ${ago(i.createdAt)}</span></div>${ptag(i.priority)||tag(i.status)}</a>`).join('')}</div>`:empty('Nothing open. ')}
+  ${missing?`<p style="margin-top:16px"><a href="#resets">${missing} room reset${missing>1?'s':''} this week found missing items</a></p>`:''}</div></div>`;
+}
+function vIssues(){
+  let list=L('issues');const st=UI.issueSt,q=UI.issueQ.toLowerCase();
+  if(st==='active')list=list.filter(i=>i.status!=='resolved');else if(st!=='all')list=list.filter(i=>i.status===st);
+  if(UI.issueRoom)list=list.filter(i=>i.roomId===UI.issueRoom);
+  if(q)list=list.filter(i=>[i.ref,i.title,i.desc,rname(i.roomId),D.assets[i.assetId]?.tag,D.assets[i.assetId]?.name,i.reporter,i.assignee].join(' ').toLowerCase().includes(q));
+  list.sort(byNewest);
+  const by=UI.issueRoom?'':(()=>{const g=new Map();for(const i of list){if(!g.has(i.roomId))g.set(i.roomId,[]);g.get(i.roomId).push(i)}return[...g].sort((a,b)=>rname(a[0]).localeCompare(rname(b[0]),undefined,{numeric:true}))})();
+  return`<div class="top"><div><h1>Issues</h1></div><div class="acts"><button class="btn" data-act="printissues">Print list</button><button class="btn pri" data-act="newissue">Log issue</button></div></div>
+  <div class="tools"><input type="search" placeholder="Search issues" value="${h(UI.issueQ)}" data-ui="issueQ"><select data-ui="issueSt">${[['active','Not resolved'],...ST.map(s=>[s[0],s[1]]),['all','All']].map(([k,l])=>`<option value="${k}"${k===st?' selected':''}>${l}</option>`).join('')}</select><select data-ui="issueRoom">${roomOpts('All rooms').map(([k,l])=>`<option value="${h(k)}"${k===UI.issueRoom?' selected':''}>${h(l)}</option>`).join('')}</select><span class="mut">${list.length} issue${list.length===1?'':'s'}</span></div>
+  ${UI.issueRoom||!list.length?issueRows(list,!UI.issueRoom):by.map(([rid,is])=>`<div class="sec"><div class="sech"><h2><a href="#room-${rid}" style="text-decoration:none">${h(rname(rid))}</a> <span class="mut mono">${is.length}</span></h2></div>${issueRows(is,false)}</div>`).join('')}`;
+}
+function vIssue(id){
+  const i=D.issues[id];if(!i)return empty('This issue was deleted. <a href="#issues">Back to issues</a>');
+  const a=D.assets[i.assetId];
+  return`<div class="crumb"><a href="#issues">Issues</a> / <a href="#room-${i.roomId}">${h(rname(i.roomId))}</a></div>
+  <div class="top"><div><h1>${h(i.title)}</h1><div class="facts" style="margin-top:8px"><span class="mono">${h(i.ref)}</span>${tag(i.status)}${ptag(i.priority)}</div></div>
+  <div class="acts"><select data-status="${id}" aria-label="Status" style="width:auto">${ST.map(s=>`<option value="${s[0]}"${s[0]===i.status?' selected':''}>${s[1]}</option>`).join('')}</select><button class="btn" data-act="editissue" data-id="${id}">Edit</button><button class="btn danger" data-act="delissue" data-id="${id}">Delete</button></div></div>
+  <div class="g2"><div>
+  <div class="sec"><div class="facts"><span>Room <b><a href="#room-${i.roomId}">${h(rname(i.roomId))}</a></b></span>${a?`<span>Item <b><a href="#asset-${i.assetId}">${h(aname(a))}</a></b></span>`:''}<span>Reported <b>${ft(i.createdAt)}</b></span>${i.reporter?`<span>By <b>${h(i.reporter)}</b></span>`:''}${i.contact?`<span>Contact <b>${h(i.contact)}</b></span>`:''}${i.assignee?`<span>Assigned <b>${h(i.assignee)}</b></span>`:''}${i.due?`<span>Fix by <b>${fd(i.due)}</b></span>`:''}${i.resolvedAt?`<span>Resolved <b>${ft(i.resolvedAt)}</b></span>`:''}</div>
+  ${i.desc?`<p style="white-space:pre-wrap;margin-top:14px">${h(i.desc)}</p>`:''}</div>
+  <div class="sec"><div class="sech"><h2>Photos</h2><label class="btn sm">Add photos<input type="file" accept="image/*" multiple data-addph="${id}" hidden></label></div>${photoGrid(i.photos)||'<p class="mut">No photos.</p>'}</div></div>
+  <div><div class="sec"><h2>Notes</h2><ul class="hist">${(i.log||[]).map(l=>`<li><div class="hd mut" style="font-size:13px">${ft(l.t)}</div><p>${h(l.text)}</p></li>`).join('')||''}</ul>
+  <form class="form" data-note="${id}" style="margin-top:12px"><textarea placeholder="Add a note: what was done, parts ordered, who's coming" aria-label="Note"></textarea><div><button class="btn sm">Add note</button></div></form></div></div></div>`;
+}
+function vRooms(){
+  return`<div class="top"><div><h1>Rooms</h1></div><div class="acts"><button class="btn" data-act="roomtags">Print room QR tags</button><button class="btn pri" data-act="newroom">Add room</button></div></div>
+  <div class="scroll"><table class="stack"><thead><tr><th>Room</th><th>Type</th><th class="n">Open issues</th><th class="n">Assets</th><th class="n">Reset items</th><th>Last reset</th></tr></thead><tbody>${rooms().map(r=>{const o=roomIssues(r.id),lr=lastReset(r.id);return`<tr class="go" data-go="room-${r.id}"><td>${h(r.name)}</td><td>${h(r.type||'')}</td><td class="n">${o.length?`<b>${o.length}</b>${o.some(i=>i.priority==='urgent')?' <span class="pill hot">urgent</span>':''}`:'<span class="mut">0</span>'}</td><td class="n">${L('assets').filter(a=>a.roomId===r.id).length}</td><td class="n">${(r.reset||[]).length}</td><td>${lr?`${ago(lr.createdAt)}${lr.missing?` <span class="pill hot">${lr.missing} missing</span>`:''}`:'<span class="mut">never</span>'}</td></tr>`}).join('')}</tbody></table></div>`;
+}
+let DRAW=null;
+function vRoom(id){
+  const r=room(id);if(!r)return empty('Room not found. <a href="#rooms">Back to rooms</a>');
+  const assets=L('assets').filter(a=>a.roomId===id).sort((a,b)=>(a.tag||'').localeCompare(b.tag||'')),closed=roomIssues(id,false).filter(i=>i.status==='resolved');
+  const resets=L('resets').filter(x=>x.roomId===id).sort((a,b)=>(b.createdAt||'').localeCompare(a.createdAt||''));
+  return`<div class="crumb"><a href="#rooms">Rooms</a></div>
+  <div class="top"><div><h1>${h(r.name)}</h1><div class="facts" style="margin-top:6px"><span>${h(r.type||'')}</span></div></div>
+  <div class="acts"><button class="btn" data-act="roomtag" data-id="${id}">Print room tag</button><button class="btn" data-act="editroom" data-id="${id}">Edit</button><button class="btn danger" data-act="delroom" data-id="${id}">Delete</button><button class="btn pri" data-act="newissue" data-room="${id}">Log issue</button></div></div>
+  <div class="g2"><div>
+  <div class="sec"><div class="sech"><h2>Open issues</h2></div>${issueRows(roomIssues(id).sort(byNewest),false)}</div>
+  <div class="sec"><div class="sech"><h2>Assets in this room</h2><div class="acts"><button class="btn sm" data-act="printroomassets" data-id="${id}"${assets.length?'':' disabled'}>Print all tags</button><button class="btn sm" data-act="bulk" data-room="${id}">Add several</button><button class="btn sm" data-act="newasset" data-room="${id}">Add asset</button></div></div>
+  ${assets.length?`<div class="scroll"><table class="stack"><thead><tr><th>Tag</th><th>Name</th><th>Category</th><th>PAT</th><th class="n">Open issues</th></tr></thead><tbody>${assets.map(a=>{const p=a.pat?patInfo(a):null,o=assetIssues(a.id).filter(i=>i.status!=='resolved').length;return`<tr class="go" data-go="asset-${a.id}"><td class="mono">${h(a.tag)}</td><td>${h(a.name)}</td><td>${h(a.category||'')}</td><td>${p?`<span class="pill ${p.cls}">${h(p.label)}</span>`:''}</td><td class="n">${o||''}</td></tr>`}).join('')}</tbody></table></div>`:empty('No assets recorded in this room yet.')}</div>
+  ${closed.length?`<div class="sec"><div class="sech"><h2>Resolved issues</h2></div>${issueRows(closed.sort((a,b)=>(b.resolvedAt||'').localeCompare(a.resolvedAt||'')).slice(0,20),false)}</div>`:''}
+  </div><div>
+  <div class="sec"><div class="sech"><h2>Reset list</h2><button class="btn sm" data-act="printreset" data-id="${id}"${(r.reset||[]).length?'':' disabled'}>Print</button></div>
+  <p class="mut" style="font-size:14px;margin-bottom:10px">What should be in this room after it's been used. Staff check against this on the client app.</p>
+  <form id="rsedit" data-id="${id}"><div id="rsrows">${[...(r.reset||[]),{}].map(rsRow).join('')}</div><div class="acts"><button type="button" class="btn sm" data-act="rsadd">Add line</button><button class="btn sm pri">Save list</button></div></form></div>
+  <div class="sec"><div class="sech"><h2>Reset checks</h2></div>${resets.length?`<ul class="hist">${resets.slice(0,10).map(x=>`<li><div class="hd"><b style="font-weight:500">${ft(x.createdAt)}</b>${x.by?`<span class="mut">${h(x.by)}</span>`:''}${x.missing?`<span class="pill hot">${x.missing} missing</span>`:'<span class="pill ok">All present</span>'}</div>${x.missing?`<ul>${x.checks.filter(c=>!c.ok).map(c=>`<li>${h(c.item)}: ${c.found} of ${c.qty}</li>`).join('')}</ul>`:''}${x.notes?`<p>${h(x.notes)}</p>`:''}</li>`).join('')}</ul>`:'<p class="mut">No reset checks yet.</p>'}</div>
+  <div class="sec"><div class="sech"><h2>On the plan</h2><button class="btn sm" data-act="draw" data-id="${id}">${DRAW===id?'Cancel':'Draw on plan'}</button></div>
+  ${DRAW===id?'<p class="help" style="margin-bottom:8px">Drag a box over the room on the plan.</p>':''}<div class="plan" id="drawplan" style="${DRAW===id?'cursor:crosshair;touch-action:none':''}"><img src="/plan.webp" alt="Floor plan" draggable="false">${r.plan?`<span class="on" style="position:absolute;pointer-events:none;left:${r.plan[0]/PW*100}%;top:${r.plan[1]/PH*100}%;width:${r.plan[2]/PW*100}%;height:${r.plan[3]/PH*100}%;outline:3px solid #fcfcfc;outline-offset:-3px;background:rgba(252,252,252,.35)"></span>`:''}<span id="drawbox" style="position:absolute;pointer-events:none;outline:3px dashed #fcfcfc;display:none"></span></div></div>
+  ${r.notes?`<div class="sec"><h2>Notes</h2><p style="white-space:pre-wrap">${h(r.notes)}</p></div>`:''}
+  </div></div>`;
+}
+const rsRow=it=>`<div class="rsrow"><input placeholder="Item, e.g. Chairs" aria-label="Item" value="${h(it.item)}" data-l="item"><input type="number" min="1" step="1" aria-label="Quantity" placeholder="Qty" value="${h(it.qty??'')}" data-l="qty"><input placeholder="Note (where it goes)" aria-label="Note" value="${h(it.note)}" data-l="note"><button type="button" data-act="rsrm" aria-label="Remove line">×</button></div>`;
+function vAssets(){
+  let list=L('assets');const q=UI.assetQ.toLowerCase();
+  if(UI.assetRoom)list=list.filter(a=>UI.assetRoom==='-'?!a.roomId:a.roomId===UI.assetRoom);
+  if(UI.assetCat)list=list.filter(a=>a.category===UI.assetCat);
+  if(q)list=list.filter(a=>[a.tag,a.name,a.category,a.make,a.serial,rname(a.roomId)].join(' ').toLowerCase().includes(q));
+  list.sort((a,b)=>(a.tag||'').localeCompare(b.tag||'',undefined,{numeric:true}));
+  const cats=[...new Set(L('assets').map(a=>a.category).filter(Boolean))].sort(),sel=list.filter(a=>UI.sel.has(a.id)).length;
+  return`<div class="top"><div><h1>Assets</h1><p class="mut">Doors, tables and everything else that gets a tag.</p></div><div class="acts"><button class="btn" data-act="printsel">Print tags${UI.sel.size?` (${UI.sel.size})`:''}</button><button class="btn" data-act="bulk">Add several</button><button class="btn pri" data-act="newasset">Add asset</button></div></div>
+  <div class="tools"><input type="search" placeholder="Search tag, name, make" value="${h(UI.assetQ)}" data-ui="assetQ"><select data-ui="assetRoom">${[['','All rooms'],['-','No room / stores'],...roomOpts()].map(([k,l])=>`<option value="${h(k)}"${k===UI.assetRoom?' selected':''}>${h(l)}</option>`).join('')}</select><select data-ui="assetCat"><option value="">All categories</option>${cats.map(c=>`<option${c===UI.assetCat?' selected':''}>${h(c)}</option>`).join('')}</select>${UI.sel.size?`<button class="btn sm" data-act="clearsel">Clear selection</button>`:''}</div>
+  ${list.length?`<div class="scroll"><table class="stack"><thead><tr><th><input type="checkbox" aria-label="Select all shown" data-selall${sel&&sel===list.length?' checked':''} style="width:18px;min-height:18px;accent-color:var(--ord)"></th><th>Tag</th><th>Name</th><th>Category</th><th>Room</th><th>PAT</th><th class="n">Open issues</th></tr></thead><tbody>${list.map(a=>{const p=a.pat?patInfo(a):null,o=assetIssues(a.id).filter(i=>i.status!=='resolved').length;return`<tr class="go" data-go="asset-${a.id}"><td><input type="checkbox" aria-label="Select ${h(a.tag)}" data-sel="${a.id}"${UI.sel.has(a.id)?' checked':''} style="width:18px;min-height:18px;accent-color:var(--ord)"></td><td class="mono">${h(a.tag)}</td><td>${h(a.name)}</td><td>${h(a.category||'')}</td><td>${h(a.roomId?rname(a.roomId):'')}</td><td>${p?`<span class="pill ${p.cls}">${h(p.label)}</span>`:''}</td><td class="n">${o||''}</td></tr>`}).join('')}</tbody></table></div>`:empty(L('assets').length?'No assets match.':'No assets yet. Add the doors, tables and other items you want to tag.','<button class="btn pri" data-act="bulk">Add several</button>')}`;
+}
+function vAsset(id){
+  const a=D.assets[id];if(!a)return empty('Asset not found. <a href="#assets">Back to assets</a>');
+  const ax={...a,id},p=a.pat?patInfo(ax):null,tests=patTests(id),iss=assetIssues(id);
+  return`<div class="crumb"><a href="#assets">Assets</a>${a.roomId?` / <a href="#room-${a.roomId}">${h(rname(a.roomId))}</a>`:''}</div>
+  <div class="top"><div><h1>${h(a.name)}</h1><div class="facts" style="margin-top:6px"><span class="mono">${h(a.tag)}</span>${a.category?`<span>${h(a.category)}</span>`:''}${a.make?`<span>${h(a.make)}</span>`:''}${a.serial?`<span>SN <b>${h(a.serial)}</b></span>`:''}</div></div>
+  <div class="acts"><button class="btn" data-act="printone" data-id="${id}">Print tag</button><button class="btn" data-act="editasset" data-id="${id}">Edit</button><button class="btn danger" data-act="delasset" data-id="${id}">Delete</button><button class="btn pri" data-act="newissue" data-room="${a.roomId||''}" data-asset="${id}">Log issue</button></div></div>
+  <div class="g2"><div>
+  <div class="sec"><div class="sech"><h2>Issues</h2></div>${issueRows(iss,false)}</div>
+  ${a.notes?`<div class="sec"><h2>Notes</h2><p style="white-space:pre-wrap">${h(a.notes)}</p></div>`:''}
+  </div><div>
+  <div class="sec"><div class="sech"><h2>PAT testing</h2>${a.pat?`<button class="btn sm pri" data-act="pattest" data-id="${id}">Record test</button>`:`<button class="btn sm" data-act="patadd" data-id="${id}">Add to PAT list</button>`}</div>
+  ${p?`<p style="margin-bottom:10px"><span class="pill ${p.cls}">${h(p.label)}</span> <span class="mut">every ${num(a.patMonths)||cfg().patMonths} months</span></p>`:'<p class="mut">Not on the PAT list.</p>'}
+  ${tests.length?`<table><thead><tr><th>Date</th><th>Result</th><th>By</th><th></th></tr></thead><tbody>${tests.map(t=>`<tr><td>${fd(t.date)}</td><td>${t.result==='Fail'?'<span class="pill hot">Fail</span>':'<span class="pill ok">Pass</span>'}${t.cls?` <span class="mut">Class ${h(t.cls)}</span>`:''}${t.notes?`<br><small class="mut">${h(t.notes)}</small>`:''}</td><td>${h(t.tester||'')}</td><td class="n"><button class="btn sm" data-act="edittest" data-id="${t.id}">Edit</button></td></tr>`).join('')}</tbody></table>`:''}</div>
+  <div class="sec"><h2>Tag</h2><div class="labprev">${labelHtml(ax,LAYOUTS[cfg().labelLayout]||LAYOUTS.L7160)}</div><p class="help" style="margin-top:6px">Scanning opens the problem report for this item at ${h(base())}/#a/${h(id)}</p></div>
+  </div></div>`;
+}
+function vPat(){
+  const all=L('assets').filter(a=>a.pat).map(a=>({a,p:patInfo(a)}));const f=UI.patF;
+  const order={fail:0,never:1,overdue:2,due:3,ok:4};
+  let list=all.filter(x=>!f||(f==='attention'?x.p.state!=='ok':x.p.state===f));
+  if(UI.patRoom)list=list.filter(x=>x.a.roomId===UI.patRoom);
+  list.sort((x,y)=>order[x.p.state]-order[y.p.state]||(x.p.next||'').localeCompare(y.p.next||'')||(x.a.tag||'').localeCompare(y.a.tag||''));
+  const n=s=>all.filter(x=>x.p.state===s).length;
+  return`<div class="top"><div><h1>PAT testing</h1><p class="mut">Every asset marked "needs PAT testing". Default interval ${cfg().patMonths} months.</p></div><div class="acts"><button class="btn" data-act="printpat">Print test sheet</button><button class="btn" data-act="patpick">Add items to the list</button><button class="btn pri" data-act="newpatasset">New item</button></div></div>
+  <div class="stats"><div class="stat${n('overdue')+n('fail')?' hot':''}"><b>${n('overdue')+n('fail')}</b><span>overdue or failed</span></div><div class="stat${n('never')?' hot':''}"><b>${n('never')}</b><span>never tested</span></div><div class="stat"><b>${n('due')}</b><span>due in 30 days</span></div><div class="stat"><b>${n('ok')}</b><span>in date</span></div></div>
+  <div class="tools"><select data-ui="patF">${[['','Everything'],['attention','Needs attention'],['overdue','Overdue'],['fail','Failed'],['never','Never tested'],['due','Due in 30 days'],['ok','In date']].map(([k,l])=>`<option value="${k}"${k===f?' selected':''}>${l}</option>`).join('')}</select><select data-ui="patRoom">${roomOpts('All rooms').map(([k,l])=>`<option value="${h(k)}"${k===(UI.patRoom||'')?' selected':''}>${h(l)}</option>`).join('')}</select><span class="mut">${list.length} item${list.length===1?'':'s'}</span></div>
+  ${list.length?`<div class="scroll"><table class="stack"><thead><tr><th>Tag</th><th>Item</th><th>Room</th><th>Last test</th><th>Status</th><th></th></tr></thead><tbody>${list.map(({a,p})=>`<tr><td class="mono"><a href="#asset-${a.id}">${h(a.tag)}</a></td><td>${h(a.name)}</td><td>${h(a.roomId?rname(a.roomId):'')}</td><td>${p.last?`${fd(p.last.date)}${p.last.tester?` <span class="mut">${h(p.last.tester)}</span>`:''}`:'<span class="mut">—</span>'}</td><td><span class="pill ${p.cls}">${h(p.label)}</span></td><td class="n"><button class="btn sm" data-act="pattest" data-id="${a.id}">Record test</button></td></tr>`).join('')}</tbody></table></div>`:empty(all.length?'Nothing matches.':'Nothing on the PAT list yet. Add kettles, extension leads, lights and anything else with a plug.','<button class="btn pri" data-act="newpatasset">New item</button>')}`;
+}
+function vResets(){
+  const rs=rooms(),recent=L('resets').sort((a,b)=>(b.createdAt||'').localeCompare(a.createdAt||'')).slice(0,30);
+  return`<div class="top"><div><h1>Room resets</h1><p class="mut">What each room should have in it. Edit a room's list on its room page.</p></div><div class="acts"><button class="btn" data-act="printallresets">Print all reset sheets</button></div></div>
+  <div class="g2"><div class="sec">${rs.map(r=>{const lr=lastReset(r.id);return`<div class="sec" style="margin-bottom:22px"><div class="sech"><h2><a href="#room-${r.id}" style="text-decoration:none">${h(r.name)}</a></h2><span class="mut" style="font-size:14px">${lr?`checked ${ago(lr.createdAt)}${lr.missing?` · <span style="color:var(--bad)">${lr.missing} missing</span>`:''}`:'never checked'}</span></div>${(r.reset||[]).length?`<ul class="chk">${r.reset.map(it=>`<li><span>${h(it.item)}${it.note?` <small class="mut">${h(it.note)}</small>`:''}</span><span class="need">× ${h(it.qty)}</span></li>`).join('')}</ul>`:`<p class="mut"><a href="#room-${r.id}">Add a reset list</a></p>`}</div>`}).join('')}</div>
+  <div class="sec"><h2>Recent checks</h2>${recent.length?`<ul class="hist">${recent.map(x=>`<li><div class="hd"><a href="#room-${x.roomId}"><b style="font-weight:500">${h(rname(x.roomId))}</b></a><span class="mut">${ft(x.createdAt)}${x.by?' · '+h(x.by):''}</span>${x.missing?`<span class="pill hot">${x.missing} missing</span>`:'<span class="pill ok">All present</span>'}</div></li>`).join('')}</ul>`:'<p class="mut">No checks yet.</p>'}</div></div>`;
+}
+function vSettings(){
+  const c=cfg();
+  return`<div class="top"><div><h1>Settings</h1></div></div>
+  <form class="setf" id="setf">
+  <label>Organisation name<input data-k="name" value="${h(c.name)}"></label>
+  <label>Tag number prefix<input data-k="tagPrefix" value="${h(c.tagPrefix)}"></label>
+  <label class="w">Client app address for QR codes<input data-k="publicUrl" value="${h(c.publicUrl)}" placeholder="${h(location.origin)}"><span class="help">The address phones use to reach this app, e.g. http://192.168.30.10:8093. Blank uses the address you're on now. Print tags after setting this.</span></label>
+  <label>Default PAT interval (months)<input data-k="patMonths" type="number" min="1" value="${h(c.patMonths)}"></label>
+  <label>Default label type<select data-k="labelLayout">${Object.entries(LAYOUTS).map(([k,v])=>`<option value="${k}"${k===c.labelLayout?' selected':''}>${h(v.n)}</option>`).join('')}</select></label>
+  <label class="w">Notice on the client app<input data-k="clientNotice" value="${h(c.clientNotice)}" placeholder="e.g. For anything dangerous, call the studio manager on 07…"></label>
+  <div class="w"><button class="btn pri">Save settings</button></div></form>
+  <div class="sec" style="margin-top:40px"><h2>Backup</h2><p class="mut" style="margin-bottom:12px">Downloads every room, asset, issue, PAT test and reset as JSON. Photos stay in the server's data volume.</p><a class="btn" href="/api/export" download>Download a backup</a></div>`;
+}
+
+function render(){
+  if(!db)return;
+  const k=location.hash.slice(1)||'dash',[v,id]=[k.split('-')[0],k.split('-').slice(1).join('-')];
+  for(const a of document.querySelectorAll('#nav a')){const t=a.getAttribute('href').slice(1);a.classList.toggle('on',t===v||(t+'s')===v||t===v+'s'||(t==='pat'&&v==='pat'))}
+  const views={dash:vDash,issues:vIssues,issue:()=>vIssue(id),rooms:vRooms,room:()=>vRoom(id),assets:vAssets,asset:()=>vAsset(id),pat:vPat,resets:vResets,settings:vSettings};
+  const ae=document.activeElement,keep=ae&&ae.dataset&&ae.dataset.ui,pos=keep?ae.selectionStart:0;
+  $('#view').innerHTML=(views[v]||vDash)();
+  if(keep){const el=$(`[data-ui="${keep}"]`);if(el){el.focus();try{el.setSelectionRange(pos,pos)}catch{}}}
+}
+addEventListener('hashchange',()=>{DRAW=null;render();scrollTo(0,0)});
+
+/* ---------- print docs ---------- */
+function resetSheet(r){return`<div class="room"><h2>${h(r.name)}</h2><table><thead><tr><th>Item</th><th class="n">Should be</th><th class="n">Found</th><th>Note</th></tr></thead><tbody>${(r.reset||[]).map(it=>`<tr><td>${h(it.item)}</td><td class="n">${h(it.qty)}</td><td class="n"><span class="box" style="width:12mm"></span></td><td>${h(it.note||'')}</td></tr>`).join('')}</tbody></table><p style="margin-top:3mm;color:#444">Checked by ________________________ Date ____________</p></div>`}
+
+/* ---------- events ---------- */
+document.addEventListener('click',async e=>{
+  const sel=e.target.closest('[data-sel]');if(sel){e.stopPropagation();sel.checked?UI.sel.add(sel.dataset.sel):UI.sel.delete(sel.dataset.sel);render();return}
+  const sa=e.target.closest('[data-selall]');if(sa){for(const c of document.querySelectorAll('[data-sel]'))sa.checked?UI.sel.add(c.dataset.sel):UI.sel.delete(c.dataset.sel);render();return}
+  const go=e.target.closest('[data-go]');if(go&&!e.target.closest('a,button,input,select')){location.hash=go.dataset.go;return}
+  const b=e.target.closest('[data-act]');if(!b)return;const act=b.dataset.act,id=b.dataset.id;
+  if(act==='newissue')issueForm({roomId:b.dataset.room||rooms()[0]?.id,assetId:b.dataset.asset||''});
+  else if(act==='editissue')issueForm({...D.issues[id],id});
+  else if(act==='delissue')ask('Delete issue',`Delete ${D.issues[id].ref} and its photos? This can't be undone.`,'Delete',async()=>{const rid=D.issues[id].roomId;const ok=await remove('issues',id);if(ok)location.hash='room-'+rid;return ok});
+  else if(act==='newroom')roomForm();
+  else if(act==='editroom')roomForm(room(id));
+  else if(act==='delroom'){const n=roomIssues(id,false).length+L('assets').filter(a=>a.roomId===id).length;if(n){toast('Move or delete this room\'s assets and issues first.');return}ask('Delete room',`Delete ${rname(id)}?`,'Delete',async()=>{const ok=await remove('rooms',id);if(ok)location.hash='rooms';return ok})}
+  else if(act==='newasset')assetForm({roomId:b.dataset.room||''});
+  else if(act==='editasset')assetForm({...D.assets[id],id});
+  else if(act==='delasset')ask('Delete asset',`Delete ${aname(D.assets[id])}? Its issues and PAT history stay, without the link.`,'Delete',async()=>{for(const t of patTests(id))await remove('pat',t.id);const ok=await remove('assets',id);if(ok)location.hash='assets';return ok});
+  else if(act==='bulk')bulkForm(b.dataset.room||'');
+  else if(act==='printsel')labelsForm(L('assets').filter(a=>UI.sel.has(a.id)).sort((a,b)=>(a.tag||'').localeCompare(b.tag||'',undefined,{numeric:true})));
+  else if(act==='clearsel'){UI.sel=new Set();render()}
+  else if(act==='printone')labelsForm([{...D.assets[id],id}]);
+  else if(act==='printroomassets')labelsForm(L('assets').filter(a=>a.roomId===id).sort((a,b)=>(a.tag||'').localeCompare(b.tag||'',undefined,{numeric:true})));
+  else if(act==='roomtag')labelsForm([{...room(id),kind:'room'}]);
+  else if(act==='roomtags')labelsForm(rooms().map(r=>({...r,kind:'room'})));
+  else if(act==='pattest')patForm({...D.assets[id],id});
+  else if(act==='edittest'){const t={...D.pat[id],id};patForm({...D.assets[t.assetId],id:t.assetId},t)}
+  else if(act==='patadd')patch('assets',id,{pat:true});
+  else if(act==='newpatasset')assetForm({pat:true,category:'Electrical'});
+  else if(act==='patpick'){const opts=L('assets').filter(a=>!a.pat).sort((a,b)=>(a.tag||'').localeCompare(b.tag||''));if(!opts.length){toast('Every asset is already on the PAT list.');return}
+    openForm({title:'Add items to the PAT list',fields:[{k:'note',t:'note',l:`<div class="checks" style="max-height:50vh">${opts.map(a=>`<label><input type="checkbox" value="${a.id}" data-pp>${h(aname(a))} <span class="mut">${h(rname(a.roomId))}</span></label>`).join('')}</div>`}],submit:'Add',
+      onSave:async()=>{const ids=[...document.querySelectorAll('[data-pp]:checked')].map(i=>i.value);for(const i of ids)await patch('assets',i,{pat:true});toast(`${ids.length} added`);return true}})}
+  else if(act==='printpat'){const list=L('assets').filter(a=>a.pat).sort((a,b)=>rname(a.roomId).localeCompare(rname(b.roomId),undefined,{numeric:true})||(a.tag||'').localeCompare(b.tag||''));
+    printDoc(`<h1>PAT test sheet</h1><p>${h(cfg().name)} · printed ${fd(today())} · ${list.length} items</p><table><thead><tr><th>Tag</th><th>Item</th><th>Room</th><th>Last test</th><th>Due</th><th>Pass</th><th>Fail</th><th>Notes</th></tr></thead><tbody>${list.map(a=>{const p=patInfo(a);return`<tr><td class="mono">${h(a.tag)}</td><td>${h(a.name)}</td><td>${h(rname(a.roomId))}</td><td>${p.last?fd(p.last.date):'Never'}</td><td>${p.next?fd(p.next):'Now'}</td><td><span class="box"></span></td><td><span class="box"></span></td><td style="width:35mm"></td></tr>`}).join('')}</tbody></table><p style="margin-top:6mm">Tested by ________________________ Date ____________</p>`)}
+  else if(act==='printreset')printDoc(`<h1>Room reset</h1>${resetSheet(room(id))}`);
+  else if(act==='printallresets')printDoc(`<h1>Room reset sheets</h1>${rooms().filter(r=>(r.reset||[]).length).map(resetSheet).join('')||'<p>No reset lists yet.</p>'}`);
+  else if(act==='printissues'){const list=L('issues').filter(i=>i.status!=='resolved').sort((a,b)=>rname(a.roomId).localeCompare(rname(b.roomId),undefined,{numeric:true})||byNewest(a,b));
+    printDoc(`<h1>Open issues</h1><p>Printed ${fd(today())} · ${list.length} open</p><table><thead><tr><th>Ref</th><th>Room</th><th>Issue</th><th>Item</th><th>Priority</th><th>Status</th><th>Reported</th></tr></thead><tbody>${list.map(i=>`<tr><td class="mono">${h(i.ref)}</td><td>${h(rname(i.roomId))}</td><td>${h(i.title)}${i.desc?`<br><small>${h(i.desc.slice(0,200))}</small>`:''}</td><td>${h(D.assets[i.assetId]?.tag||'')}</td><td>${h(PN[i.priority]||'')}</td><td>${h(SN[i.status])}</td><td>${fd(i.createdAt)}</td></tr>`).join('')}</tbody></table>`)}
+  else if(act==='rsadd'){$('#rsrows').insertAdjacentHTML('beforeend',rsRow({}));$('#rsrows .rsrow:last-child input').focus()}
+  else if(act==='rsrm'){const rows=document.querySelectorAll('#rsrows .rsrow');if(rows.length>1)b.closest('.rsrow').remove();else b.closest('.rsrow').querySelectorAll('input').forEach(i=>i.value='')}
+  else if(act==='draw'){DRAW=DRAW===id?null:id;render()}
+});
+document.addEventListener('input',e=>{const k=e.target.dataset.ui;if(k&&e.target.type==='search'){UI[k]=e.target.value;render()}});
+document.addEventListener('change',async e=>{
+  const k=e.target.dataset.ui;if(k&&e.target.tagName==='SELECT'){UI[k]=e.target.value;render();return}
+  const st=e.target.dataset.status;if(st){const i=D.issues[st],s=e.target.value;const doc={status:s,log:[...(i.log||[]),{t:now(),text:'Status: '+SN[s]}]};if(s==='resolved')doc.resolvedAt=now();await patch('issues',st,doc);toast('Status: '+SN[s]);return}
+  const ap=e.target.dataset.addph;if(ap){const ids=await upload([...e.target.files]);if(ids.length){await patch('issues',ap,{photos:[...(D.issues[ap].photos||[]),...ids]});toast('Photos added')}}
+});
+document.addEventListener('submit',async e=>{
+  const f=e.target;
+  if(f.dataset.note!=null){e.preventDefault();const id=f.dataset.note,t=f.querySelector('textarea').value.trim();if(!t)return;if(await patch('issues',id,{log:[...(D.issues[id].log||[]),{t:now(),text:t}]}))toast('Note added')}
+  else if(f.id==='rsedit'){e.preventDefault();const id=f.dataset.id;
+    const list=[...f.querySelectorAll('.rsrow')].map(r=>({item:r.querySelector('[data-l=item]').value.trim(),qty:Math.max(1,Math.round(num(r.querySelector('[data-l=qty]').value))||1),note:r.querySelector('[data-l=note]').value.trim()})).filter(x=>x.item);
+    if(await patch('rooms',id,{reset:list}))toast('Reset list saved')}
+  else if(f.id==='setf'){e.preventDefault();const v={};for(const el of f.querySelectorAll('[data-k]'))v[el.dataset.k]=el.type==='number'?num(el.value):el.value.trim();if(await patchCfg(v)){toast('Settings saved');render()}}
+});
+// Drag a box on the plan to place a room.
+let drag=null;
+document.addEventListener('pointerdown',e=>{const p=e.target.closest('#drawplan');if(!p||!DRAW)return;e.preventDefault();const r=p.getBoundingClientRect();drag={r,x:e.clientX-r.left,y:e.clientY-r.top};p.setPointerCapture(e.pointerId)});
+document.addEventListener('pointermove',e=>{if(!drag)return;const x=e.clientX-drag.r.left,y=e.clientY-drag.r.top,b=$('#drawbox');Object.assign(b.style,{display:'block',left:Math.min(x,drag.x)+'px',top:Math.min(y,drag.y)+'px',width:Math.abs(x-drag.x)+'px',height:Math.abs(y-drag.y)+'px'})});
+document.addEventListener('pointerup',async e=>{if(!drag)return;const{r,x:x0,y:y0}=drag;drag=null;const x1=e.clientX-r.left,y1=e.clientY-r.top,k=PW/r.width;
+  if(Math.abs(x1-x0)<6||Math.abs(y1-y0)<6){$('#drawbox').style.display='none';return}
+  const plan=[Math.min(x0,x1),Math.min(y0,y1),Math.abs(x1-x0),Math.abs(y1-y0)].map(v=>Math.round(v*k));const id=DRAW;DRAW=null;if(await patch('rooms',id,{plan}))toast('Position saved')});
+}
+</script>
+</body></html>
