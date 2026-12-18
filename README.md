@@ -20,7 +20,8 @@ Data lives in the `building-data` Docker volume: `/data/building.db` (SQLite) an
 ## First steps
 
 1. Admin → **Settings**: set "Client app address for QR codes" to the address phones use (e.g. `http://192.168.30.10:8093`).
-2. The rooms are pre-filled from the studio floor plan (Stage 1 & 2, Workshop, 6 green rooms, 6 multifunction rooms, 8 WCs, kitchenette, corridors). Rename, add or delete them under **Rooms**. Use "Draw on plan" on a room page to set where it sits on the map.
+2. The rooms are pre-filled from the architect's floor plan (BW_500) with its room codes: stages ST-01–03, multifunction MF-01–06, green rooms GR-01–06, communal CS-01–08, fire escapes CS-09–13 and non-hireable NS-01–08. Rename, add or delete them under **Rooms**. Use "Draw on plan" on a room page to set where a room sits on the map.
+   Databases created by the first version are migrated on start-up: matching rooms keep their ids, reset lists and history.
 3. Add each room's **reset list** on its room page.
 4. Add assets under **Assets** (use "Add several" for e.g. 20 chairs), tick them and **Print tags**. Label sizes: Avery L7160 / L7163 / L7651 A4 sheets, or 62×29 mm / 50×25 mm label-printer rolls. Print at 100%.
 5. Tick "Needs PAT testing" on anything with a plug; the **PAT testing** page tracks what's due.

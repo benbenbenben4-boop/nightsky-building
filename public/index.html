@@ -21,7 +21,8 @@ let tt;const toast=t=>{const e=$('#toast');e.textContent=t;clearTimeout(tt);tt=s
 const banner=t=>{$('#banner').textContent=t};
 let P=null; // public data: rooms, assets, open issues
 const room=id=>P.rooms.find(r=>r.id===id),asset=id=>P.assets.find(a=>a.id===id);
-const TYPES=['Studio','Workshop','Green room','Multifunction room','WC','Kitchenette','Office','Storage','Corridor','Outside','Other'];
+const TYPES=['Stage','Multifunction room','Green room','Communal','Fire escape','Non-hireable','Office','Storage','Corridor','Outside','Other'];
+const rn=r=>r.code?`${r.name} · ${r.code}`:r.name;
 const sorted=()=>[...P.rooms].sort((a,b)=>(a.order??999)-(b.order??999)||a.name.localeCompare(b.name,undefined,{numeric:true}));
 const grouped=()=>{const g=new Map();for(const r of sorted()){const t=r.type||'Other';if(!g.has(t))g.set(t,[]);g.get(t).push(r)}const ix=t=>{const i=TYPES.indexOf(t);return i<0?99:i};return[...g].sort((a,b)=>ix(a[0])-ix(b[0]))};
 const me=()=>{try{return JSON.parse(localStorage.getItem('nsb-me')||'{}')}catch{return{}}};
@@ -53,11 +54,11 @@ document.addEventListener('click',e=>{const b=e.target.closest('[data-rmph]');if
 
 /* ---------- views ---------- */
 function planMap(link){
-  const W=1191,H=842,cnt={};for(const i of P.open)cnt[i.roomId]=(cnt[i.roomId]||0)+1;
-  return`<div class="plan"><img src="plan.webp" alt="Floor plan">${sorted().filter(r=>r.plan&&r.plan.length===4).map(r=>{const[x,y,w,hh]=r.plan;return`<a href="${link(r)}" title="${h(r.name)}" aria-label="${h(r.name)}" style="left:${x/W*100}%;top:${y/H*100}%;width:${w/W*100}%;height:${hh/H*100}%"></a>`}).join('')}</div>`;
+  const W=2200,H=2082,cnt={};for(const i of P.open)cnt[i.roomId]=(cnt[i.roomId]||0)+1;
+  return`<div class="plan"><img src="plan.webp" alt="Floor plan">${sorted().filter(r=>r.plan&&r.plan.length===4).sort((a,b)=>b.plan[2]*b.plan[3]-a.plan[2]*a.plan[3]).map(r=>{const[x,y,w,hh]=r.plan;return`<a href="${link(r)}" title="${h(rn(r))}" aria-label="${h(rn(r))}" style="left:${x/W*100}%;top:${y/H*100}%;width:${w/W*100}%;height:${hh/H*100}%"></a>`}).join('')}</div>`;
 }
 function roomList(link,extra=()=>''){
-  return grouped().map(([t,rs])=>`<h3 class="grp">${h(t)}</h3><div class="rlist">${rs.map(r=>`<a class="rbtn" href="${link(r)}"><span>${h(r.name)}</span><small>${extra(r)}</small></a>`).join('')}</div>`).join('');
+  return grouped().map(([t,rs])=>`<h3 class="grp">${h(t)}</h3><div class="rlist">${rs.map(r=>`<a class="rbtn" href="${link(r)}"><span>${h(r.name)}<br><small class="mono">${h(r.code||"")}</small></span><small>${extra(r)}</small></a>`).join('')}</div>`).join('');
 }
 function home(){
   return`<div class="top"><div><h1>What do you need to do?</h1></div></div>
@@ -71,7 +72,7 @@ function pickRoom(mode){
 }
 function roomPage(r){
   const open=P.open.filter(i=>i.roomId===r.id);
-  return`<div class="top"><div><div class="crumb"><a href="#">Home</a> / <a href="#report">Rooms</a></div><h1>${h(r.name)}</h1></div>
+  return`<div class="top"><div><div class="crumb"><a href="#">Home</a> / <a href="#report">Rooms</a></div><h1>${h(r.name)}</h1>${r.code?`<p class="mono mut">${h(r.code)}</p>`:''}</div>
   <div class="acts"><a class="btn pri" href="#new/${r.id}">Report a problem here</a>${r.reset.length?`<a class="btn" href="#reset/${r.id}">Reset this room</a>`:''}</div></div>
   ${open.length?`<div class="sec"><h2>Already reported</h2><p class="mut" style="margin-bottom:10px">If your problem is here, there's no need to report it again.</p><div class="alist">${open.map(i=>`<div class="aitem"><div><h3>${h(i.title)}</h3><span class="mut mono">${h(i.ref)}${i.assetId&&asset(i.assetId)?' · '+h(asset(i.assetId).tag):''}</span></div><span class="pill${i.status==='progress'?' warn':''}">${i.status==='progress'?'Being fixed':'Reported'}</span></div>`).join('')}</div></div>`:'<p class="mut">No open problems reported in this room.</p>'}
   ${r.reset.length?`<div class="sec" style="margin-top:30px"><h2>What should be in this room</h2><ul class="chk">${r.reset.map(it=>`<li><span>${h(it.item)}${it.note?`<br><small class="mut">${h(it.note)}</small>`:''}</span><span class="need">× ${h(it.qty)}</span></li>`).join('')}</ul></div>`:''}`;
@@ -79,9 +80,9 @@ function roomPage(r){
 function form(r,a){
   const m=me(),assets=P.assets.filter(x=>x.roomId===r.id).sort((x,y)=>(x.tag||'').localeCompare(y.tag||''));
   if(a&&!assets.includes(a))assets.unshift(a);
-  return`<div class="top"><div><div class="crumb"><a href="#">Home</a> / <a href="#r/${r.id}">${h(r.name)}</a></div><h1>Report a problem</h1></div></div>
+  return`<div class="top"><div><div class="crumb"><a href="#">Home</a> / <a href="#r/${r.id}">${h(rn(r))}</a></div><h1>Report a problem</h1></div></div>
   <form class="form" id="rep" novalidate>
-  <label>Room<select id="r_room">${sorted().map(x=>`<option value="${x.id}"${x.id===r.id?' selected':''}>${h(x.name)}</option>`).join('')}</select></label>
+  <label>Room<select id="r_room">${sorted().map(x=>`<option value="${x.id}"${x.id===r.id?' selected':''}>${h(rn(x))}</option>`).join('')}</select></label>
   <label>Which item? <select id="r_asset"><option value="">Not a specific item / not listed</option>${assets.map(x=>`<option value="${x.id}"${a&&x.id===a.id?' selected':''}>${h([x.tag,x.name].filter(Boolean).join(' · '))}</option>`).join('')}</select></label>
   <label>What's wrong?<input id="r_title" maxlength="140" placeholder="e.g. Door won't latch, light flickering" required></label>
   <label>Details<textarea id="r_desc" placeholder="Anything that helps us fix it: where exactly, when it started, is it safe to use?"></textarea></label>
@@ -96,7 +97,7 @@ let RS=[];
 function resetPage(r){
   if(!r.reset.length)return`<div class="top"><div><div class="crumb"><a href="#">Home</a> / <a href="#reset">Reset</a></div><h1>${h(r.name)}</h1></div></div><div class="empty">There's no reset list for this room yet. An admin can add one.</div>`;
   if(RS.length!==r.reset.length)RS=r.reset.map(()=>'');
-  return`<div class="top"><div><div class="crumb"><a href="#">Home</a> / <a href="#reset">Reset</a></div><h1>Reset ${h(r.name)}</h1><p class="mut">Put the room back to this list, then count what's there.</p></div></div>
+  return`<div class="top"><div><div class="crumb"><a href="#">Home</a> / <a href="#reset">Reset</a></div><h1>Reset ${h(rn(r))}</h1><p class="mut">Put the room back to this list, then count what's there.</p></div></div>
   <form class="form" id="rsf" novalidate style="max-width:760px">
   <div class="acts"><button type="button" class="btn sm" data-all>Everything is here</button></div>
   <ul class="chk">${r.reset.map((it,i)=>{const v=RS[i],bad=v!==''&&+v<+it.qty;return`<li class="${bad?'bad':''}"><span>${h(it.item)}${it.note?`<br><small class="mut">${h(it.note)}</small>`:''}<br><span class="need">should be ${h(it.qty)}</span></span><span class="q"><button type="button" data-dec="${i}" aria-label="One fewer">−</button><input inputmode="numeric" aria-label="How many ${h(it.item)}" data-n="${i}" value="${h(v)}" placeholder="?"><button type="button" data-inc="${i}" aria-label="One more">+</button><button type="button" data-ok="${i}" aria-label="All here" title="All here">✓</button></span></li>`}).join('')}</ul>

@@ -43,24 +43,73 @@ const nextIssueRef = () => { q.inc.run('issueNo'); return 'IS-' + q.meta.get('is
 const newId = () => crypto.randomBytes(10).toString('hex');
 const now = () => new Date().toISOString();
 const put = (col, id, doc) => q.put.run(col, id, JSON.stringify(doc), now());
+const list = col => q.allCol.all(col).map(r => ({ ...JSON.parse(r.data), id: r.id }));
 
-// First run: rooms from the studio floor plan (public/plan.webp, 1191 x 842 px). plan = [x, y, w, h] in plan pixels.
-if (!q.count.get('rooms').n) {
-  const R = [];
-  const add = (name, type, plan, order) => R.push({ name, type, plan, order, reset: [], notes: '' });
-  add('Stage 1', 'Studio', [303, 105, 437, 330], 10);
-  add('Stage 2', 'Studio', [193, 491, 320, 245], 20);
-  add('Workshop', 'Workshop', [589, 438, 254, 298], 30);
-  add('Kitchenette', 'Kitchenette', [193, 105, 62, 45], 40);
-  add('Entrance & corridors', 'Corridor', [193, 152, 64, 108], 50);
-  [[263, 356], [358, 456]].forEach(([a, b], i) => add(`Multifunction room ${i + 1}`, 'Multifunction room', [193, a, 43, b - a], 60 + i));
-  [[271, 321], [321, 369], [369, 441], [441, 513]].forEach(([a, b], i) => add(`Multifunction room ${i + 3}`, 'Multifunction room', [a, 461, b - a, 29], 62 + i));
-  [[461, 494], [495, 530], [531, 566], [607, 638], [638, 669], [669, 697]].forEach(([a, b], i) => add(`Green room ${i + 1}`, 'Green room', [515, a, 43, b - a], 70 + i));
-  [[105, 130], [131, 154], [155, 178], [178, 202], [202, 226], [226, 249]].forEach(([a, b], i) => add(`WC ${i + 1}`, 'WC', [258, a, 43, b - a], 80 + i));
-  [[567, 587], [587, 607]].forEach(([a, b], i) => add(`WC ${i + 7}`, 'WC', [515, a, 43, b - a], 86 + i));
+// Rooms from the architect's floor plan (BW_500, Moving Still Architecture), drawn as public/plan.webp (2200 x 2082 px).
+// [code, name, type, [x, y, w, h] on the plan in px]
+const PLAN_VERSION = 2;
+const ROOMS = [
+  ['ST-01', 'Stage 1', 'Stage', [481, 44, 1321, 1012]],
+  ['ST-02', 'Stage 2', 'Stage', [121, 1252, 997, 727]],
+  ['ST-03', 'Workshop', 'Stage', [1356, 1084, 774, 907]],
+  ['MF-01', 'Multifunction 1', 'Multifunction room', [128, 532, 135, 270]],
+  ['MF-02', 'Multifunction 2', 'Multifunction room', [128, 825, 135, 236]],
+  ['MF-03', 'Multifunction 3', 'Multifunction room', [470, 1140, 122, 90]],
+  ['MF-04', 'Multifunction 4', 'Multifunction room', [596, 1140, 128, 90]],
+  ['MF-05', 'Multifunction 5', 'Multifunction room', [728, 1140, 180, 90]],
+  ['MF-06', 'Multifunction 6', 'Multifunction room', [913, 1140, 209, 90]],
+  ['GR-01', 'Green Room 1', 'Green room', [1172, 1208, 99, 101]],
+  ['GR-02', 'Green Room 2', 'Green room', [1172, 1309, 99, 90]],
+  ['GR-03', 'Green Room 3', 'Green room', [1172, 1399, 99, 90]],
+  ['GR-04', 'Green Room 4', 'Green room', [1172, 1601, 99, 101]],
+  ['GR-05', 'Green Room 5', 'Green room', [1172, 1702, 99, 97]],
+  ['GR-06', 'Green Room 6', 'Green room', [1172, 1799, 99, 94]],
+  ['CS-01', 'Reception', 'Communal', [121, 427, 142, 61]],
+  ['CS-02', 'Security Office', 'Communal', [121, 490, 142, 36]],
+  ['CS-03', 'Kitchenette', 'Communal', [121, 38, 191, 79]],
+  ['CS-04', 'Gender Neutral WCs', 'Communal', [326, 38, 144, 259]],
+  ['CS-05', 'Accessible WC', 'Communal', [344, 359, 126, 50]],
+  ['CS-06', 'Foyer', 'Communal', [267, 494, 198, 562]],
+  ['CS-07', 'Gender Neutral WC', 'Communal', [1172, 1489, 99, 50]],
+  ['CS-08', 'Accessible WC', 'Communal', [1172, 1538, 99, 63]],
+  ['CS-09', 'Fire Escape', 'Fire escape', [112, 1133, 146, 108]],
+  ['CS-10', 'Fire Escape', 'Fire escape', [60, 1882, 202, 135]],
+  ['CS-11', 'Fire Escape', 'Fire escape', [1230, 22, 90, 54]],
+  ['CS-12', 'Fire Escape', 'Fire escape', [1162, 1972, 79, 79]],
+  ['CS-13', 'Fire Escape', 'Fire escape', [2040, 1961, 68, 79]],
+  ['NS-01', 'Plant Room 1', 'Non-hireable', [334, 420, 135, 68]],
+  ['NS-02', 'Plant Room 2', 'Non-hireable', [121, 1102, 137, 32]],
+  ['NS-03', 'Plant Room 3', 'Non-hireable', [375, 1140, 90, 90]],
+  ['NS-04', 'Plant Room 4', 'Non-hireable', [1172, 1165, 99, 36]],
+  ['NS-05', 'Plant Room 5', 'Non-hireable', [1610, 1088, 238, 70]],
+  ['NS-06', 'Nightsky Office', 'Non-hireable', [121, 121, 191, 187]],
+  ['NS-07', 'Cleaners Store', 'Non-hireable', [393, 303, 76, 38]],
+  ['NS-08', 'Cleaners Store', 'Non-hireable', [1246, 1975, 119, 36]],
+];
+// Names the first version (simple website plan) used, mapped to the real room codes so their ids, reset lists and history carry over.
+const OLD = { 'Stage 1': 'ST-01', 'Stage 2': 'ST-02', 'Workshop': 'ST-03', 'Kitchenette': 'CS-03', 'Entrance & corridors': 'CS-06' };
+for (let i = 1; i <= 6; i++) { OLD[`Multifunction room ${i}`] = `MF-0${i}`; OLD[`Green room ${i}`] = `GR-0${i}`; }
+
+q.setMeta.run('planVersion', q.meta.get('planVersion')?.v || 0);
+if (q.meta.get('planVersion').v < PLAN_VERSION) {
+  const existing = list('rooms');
+  const used = new Set([...list('assets'), ...list('issues'), ...list('resets')].map(x => x.roomId));
+  const byCode = new Map();
   db.exec('BEGIN');
-  for (const r of R) put('rooms', newId(), { ...r, createdAt: now() });
-  db.exec('COMMIT');
+  try {
+    for (const r of existing) {
+      const code = r.code || OLD[r.name];
+      if (code && ROOMS.some(x => x[0] === code) && !byCode.has(code)) { byCode.set(code, r); continue; }
+      if (!r.code && /^WC \d+$/.test(r.name) && !used.has(r.id)) { q.del.run('rooms', r.id); continue; }
+      put('rooms', r.id, { ...r, plan: null }); // a room the plan doesn't know: keep it, off the map
+    }
+    ROOMS.forEach(([code, name, type, plan], i) => {
+      const old = byCode.get(code);
+      put('rooms', old?.id || newId(), { reset: [], notes: '', createdAt: now(), ...(old || {}), id: undefined, code, name, type, plan, order: (i + 1) * 10 });
+    });
+    q.setMeta.run('planVersion', PLAN_VERSION);
+    db.exec('COMMIT');
+  } catch (e) { db.exec('ROLLBACK'); throw e; }
 }
 
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png', '.webp': 'image/webp', '.jpg': 'image/jpeg', '.ico': 'image/x-icon' };
@@ -101,7 +150,6 @@ function snapshot() {
   for (const r of q.all.all()) if (out[r.col]) out[r.col][r.id] = JSON.parse(r.data);
   return out;
 }
-const list = col => q.allCol.all(col).map(r => ({ ...JSON.parse(r.data), id: r.id }));
 const str = (v, n) => String(v ?? '').trim().slice(0, n);
 
 // What the client app may see: rooms with their reset lists, and assets' public fields. No issues or PAT history.
@@ -110,7 +158,7 @@ function publicData() {
   return {
     rev: rev(),
     site: { name: cfg.name || 'Nightsky Studios', notice: cfg.clientNotice || '' },
-    rooms: list('rooms').map(r => ({ id: r.id, name: r.name, type: r.type, plan: r.plan, order: r.order, reset: r.reset || [] })),
+    rooms: list('rooms').map(r => ({ id: r.id, code: r.code || '', name: r.name, type: r.type, plan: r.plan, order: r.order, reset: r.reset || [] })),
     assets: list('assets').map(a => ({ id: a.id, tag: a.tag, name: a.name, category: a.category, roomId: a.roomId })),
     open: list('issues').filter(i => i.status !== 'resolved').map(i => ({ ref: i.ref, roomId: i.roomId, assetId: i.assetId, title: i.title, status: i.status, createdAt: i.createdAt })),
   };

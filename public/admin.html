@@ -42,7 +42,7 @@ const SN=Object.fromEntries(ST.map(s=>[s[0],s[1]])),SC=Object.fromEntries(ST.map
 const PRI=[['urgent','Urgent'],['normal','Normal'],['low','Can wait']],PN=Object.fromEntries(PRI);
 const tag=s=>`<span class="tag${s==='progress'?' dk':''}" style="--c:${SC[s]||'#d8d2c4'}">${h(SN[s]||s)}</span>`;
 const ptag=p=>p==='urgent'?'<span class="pill hot">Urgent</span>':p==='low'?'<span class="pill">Can wait</span>':'';
-const TYPES=['Studio','Workshop','Green room','Multifunction room','WC','Kitchenette','Office','Storage','Corridor','Outside','Other'];
+const TYPES=['Stage','Multifunction room','Green room','Communal','Fire escape','Non-hireable','Office','Storage','Corridor','Outside','Other'];
 const CATS=['Door','Window','Table','Chair','Sofa','Light','Electrical','Appliance','AV','Furniture','Fixture','Plumbing','Heating / AC','Fire safety','Signage','Other'];
 const DEF={name:'Nightsky Studios',publicUrl:'',clientNotice:'',tagPrefix:'NS-',patMonths:12,labelLayout:'L7160'};
 
@@ -53,7 +53,8 @@ const UI={issueQ:'',issueSt:'active',issueRoom:'',assetQ:'',assetRoom:'',assetCa
 const cfg=()=>({...DEF,...CFG});
 const L=c=>Object.entries(D[c]).map(([id,v])=>({...v,id}));
 const room=id=>D.rooms[id]?{...D.rooms[id],id}:null;
-const rname=id=>D.rooms[id]?.name||'No room';
+const rn=r=>r?(r.code?`${r.name} · ${r.code}`:r.name):'No room';
+const rname=id=>D.rooms[id]?rn(D.rooms[id]):'No room';
 const aname=a=>a?[a.tag,a.name].filter(Boolean).join(' · '):'';
 const rooms=()=>L('rooms').sort((a,b)=>(a.order??999)-(b.order??999)||(a.name||'').localeCompare(b.name||'',undefined,{numeric:true}));
 const roomIssues=(rid,open=true)=>L('issues').filter(i=>i.roomId===rid&&(open?i.status!=='resolved':true));
@@ -129,7 +130,7 @@ $('#fc').addEventListener('click',()=>{dlg.close();FORM=null});
 const ask=(title,text,yes,fn)=>openForm({title,fields:[{t:'note',l:h(text)}],submit:yes,danger:true,onSave:fn});
 
 /* ---------- record forms ---------- */
-const roomOpts=(blank)=>[...(blank?[['',blank]]:[]),...rooms().map(r=>[r.id,r.name])];
+const roomOpts=(blank)=>[...(blank?[['',blank]]:[]),...rooms().map(r=>[r.id,rn(r)])];
 const assetOpts=rid=>[['','Not a specific item'],...L('assets').filter(a=>!rid||a.roomId===rid).sort((a,b)=>(a.tag||'').localeCompare(b.tag||'')).map(a=>[a.id,aname(a)])];
 const nextTag=()=>{const p=cfg().tagPrefix;let m=0;for(const a of L('assets')){if((a.tag||'').startsWith(p)){const x=parseInt(a.tag.slice(p.length),10);if(x>m)m=x}}return n=>p+String(m+n).padStart(4,'0')};
 function issueForm(i={},after){
@@ -149,7 +150,7 @@ function issueForm(i={},after){
 }
 function roomForm(r={}){
   openForm({title:r.id?'Edit room':'New room',values:{...r,planTxt:(r.plan||[]).join(', ')},fields:[
-    {k:'name',l:'Room name',req:1},{k:'type',l:'Type',t:'list',opts:TYPES},
+    {k:'name',l:'Room name',req:1},{k:'code',l:'Room code',ph:'e.g. MF-01'},{k:'type',l:'Type',t:'list',opts:TYPES},
     {k:'order',l:'Sort order',t:'number',help:'Lower numbers list first.'},{k:'planTxt',l:'Position on plan (x, y, width, height)',help:'Easier: use "Draw on plan" on the room page.'},
     {k:'notes',l:'Notes',t:'textarea',w:1}],
     onSave:async v=>{const id=r.id||newId();const{planTxt,...rest}=v;const p=planTxt.split(/[ ,]+/).filter(Boolean).map(Number);
@@ -201,7 +202,7 @@ const LAYOUTS={
 const qrSvg=url=>{const q=qrcode(0,'M');q.addData(url);q.make();return q.createSvgTag({cellSize:1,margin:0,scalable:true})};
 function labelHtml(item,lay){
   const pad=lay.small?1.5:2.5,qs=lay.h-pad*2,url=item.kind==='room'?`${base()}/#r/${item.id}`:`${base()}/#a/${item.id}`;
-  const top=item.kind==='room'?'ROOM':item.tag,mid=item.kind==='room'?item.name:item.name,sub=item.kind==='room'?item.type:rname(item.roomId);
+  const top=item.kind==='room'?(item.code||'ROOM'):item.tag,mid=item.kind==='room'?item.name:item.name,sub=item.kind==='room'?item.type:rname(item.roomId);
   return`<div class="lab" style="width:${lay.w}mm;height:${lay.h}mm;padding:${pad}mm;font-size:${lay.fs}pt"><div class="qr" style="width:${qs}mm;height:${qs}mm">${qrSvg(url)}</div><div class="tx">${lay.small?'':'<span class="bar">NIGHTSKY</span>'}<span class="tg" style="font-size:1.25em">${h(top)}</span><span class="nm">${h(mid)}</span>${lay.small?'':`<span class="rm">${h(sub||'')}</span><span class="ft" style="font-size:.8em">Scan to report a problem</span>`}</div></div>`;
 }
 function printLabels(items,layKey,skip=0,copies=1){
@@ -228,9 +229,9 @@ function labelsForm(items){
 const patchCfg=async v=>{try{const j=await call('PUT','/api/config/main',{...CFG,...v});CFG=j.doc;return true}catch(e){return fail(e)}};
 
 /* ---------- floor plan ---------- */
-const PW=1191,PH=842;
+const PW=2200,PH=2082;
 function planMap(link,count){
-  return`<div class="plan"><img src="/plan.webp" alt="Floor plan">${rooms().filter(r=>r.plan&&r.plan.length===4).map(r=>{const[x,y,w,hh]=r.plan,n=count(r);return`<a href="${link(r)}" title="${h(r.name)}${n.n?` · ${n.n} open`:''}" aria-label="${h(r.name)}" style="left:${x/PW*100}%;top:${y/PH*100}%;width:${w/PW*100}%;height:${hh/PH*100}%">${n.n?`<span class="n${n.u?'':' u'}">${n.n}</span>`:''}</a>`}).join('')}</div>`;
+  return`<div class="plan"><img src="/plan.webp" alt="Floor plan">${rooms().filter(r=>r.plan&&r.plan.length===4).sort((a,b)=>b.plan[2]*b.plan[3]-a.plan[2]*a.plan[3]).map(r=>{const[x,y,w,hh]=r.plan,n=count(r);return`<a href="${link(r)}" title="${h(rn(r))}${n.n?` · ${n.n} open`:''}" aria-label="${h(r.name)}" style="left:${x/PW*100}%;top:${y/PH*100}%;width:${w/PW*100}%;height:${hh/PH*100}%">${n.n?`<span class="n${n.u?'':' u'}">${n.n}</span>`:''}</a>`}).join('')}</div>`;
 }
 const issueCount=r=>{const o=roomIssues(r.id);return{n:o.length,u:o.some(i=>i.priority==='urgent')}};
 
@@ -277,7 +278,7 @@ function vIssue(id){
 }
 function vRooms(){
   return`<div class="top"><div><h1>Rooms</h1></div><div class="acts"><button class="btn" data-act="roomtags">Print room QR tags</button><button class="btn pri" data-act="newroom">Add room</button></div></div>
-  <div class="scroll"><table class="stack"><thead><tr><th>Room</th><th>Type</th><th class="n">Open issues</th><th class="n">Assets</th><th class="n">Reset items</th><th>Last reset</th></tr></thead><tbody>${rooms().map(r=>{const o=roomIssues(r.id),lr=lastReset(r.id);return`<tr class="go" data-go="room-${r.id}"><td>${h(r.name)}</td><td>${h(r.type||'')}</td><td class="n">${o.length?`<b>${o.length}</b>${o.some(i=>i.priority==='urgent')?' <span class="pill hot">urgent</span>':''}`:'<span class="mut">0</span>'}</td><td class="n">${L('assets').filter(a=>a.roomId===r.id).length}</td><td class="n">${(r.reset||[]).length}</td><td>${lr?`${ago(lr.createdAt)}${lr.missing?` <span class="pill hot">${lr.missing} missing</span>`:''}`:'<span class="mut">never</span>'}</td></tr>`}).join('')}</tbody></table></div>`;
+  <div class="scroll"><table class="stack"><thead><tr><th>Code</th><th>Room</th><th>Type</th><th class="n">Open issues</th><th class="n">Assets</th><th class="n">Reset items</th><th>Last reset</th></tr></thead><tbody>${rooms().map(r=>{const o=roomIssues(r.id),lr=lastReset(r.id);return`<tr class="go" data-go="room-${r.id}"><td class="mono">${h(r.code||'')}</td><td>${h(r.name)}</td><td>${h(r.type||'')}</td><td class="n">${o.length?`<b>${o.length}</b>${o.some(i=>i.priority==='urgent')?' <span class="pill hot">urgent</span>':''}`:'<span class="mut">0</span>'}</td><td class="n">${L('assets').filter(a=>a.roomId===r.id).length}</td><td class="n">${(r.reset||[]).length}</td><td>${lr?`${ago(lr.createdAt)}${lr.missing?` <span class="pill hot">${lr.missing} missing</span>`:''}`:'<span class="mut">never</span>'}</td></tr>`}).join('')}</tbody></table></div>`;
 }
 let DRAW=null;
 function vRoom(id){
@@ -285,7 +286,7 @@ function vRoom(id){
   const assets=L('assets').filter(a=>a.roomId===id).sort((a,b)=>(a.tag||'').localeCompare(b.tag||'')),closed=roomIssues(id,false).filter(i=>i.status==='resolved');
   const resets=L('resets').filter(x=>x.roomId===id).sort((a,b)=>(b.createdAt||'').localeCompare(a.createdAt||''));
   return`<div class="crumb"><a href="#rooms">Rooms</a></div>
-  <div class="top"><div><h1>${h(r.name)}</h1><div class="facts" style="margin-top:6px"><span>${h(r.type||'')}</span></div></div>
+  <div class="top"><div><h1>${h(r.name)}</h1><div class="facts" style="margin-top:6px">${r.code?`<span class="mono">${h(r.code)}</span>`:''}<span>${h(r.type||'')}</span></div></div>
   <div class="acts"><button class="btn" data-act="roomtag" data-id="${id}">Print room tag</button><button class="btn" data-act="editroom" data-id="${id}">Edit</button><button class="btn danger" data-act="delroom" data-id="${id}">Delete</button><button class="btn pri" data-act="newissue" data-room="${id}">Log issue</button></div></div>
   <div class="g2"><div>
   <div class="sec"><div class="sech"><h2>Open issues</h2></div>${issueRows(roomIssues(id).sort(byNewest),false)}</div>
@@ -298,7 +299,7 @@ function vRoom(id){
   <form id="rsedit" data-id="${id}"><div id="rsrows">${[...(r.reset||[]),{}].map(rsRow).join('')}</div><div class="acts"><button type="button" class="btn sm" data-act="rsadd">Add line</button><button class="btn sm pri">Save list</button></div></form></div>
   <div class="sec"><div class="sech"><h2>Reset checks</h2></div>${resets.length?`<ul class="hist">${resets.slice(0,10).map(x=>`<li><div class="hd"><b style="font-weight:500">${ft(x.createdAt)}</b>${x.by?`<span class="mut">${h(x.by)}</span>`:''}${x.missing?`<span class="pill hot">${x.missing} missing</span>`:'<span class="pill ok">All present</span>'}</div>${x.missing?`<ul>${x.checks.filter(c=>!c.ok).map(c=>`<li>${h(c.item)}: ${c.found} of ${c.qty}</li>`).join('')}</ul>`:''}${x.notes?`<p>${h(x.notes)}</p>`:''}</li>`).join('')}</ul>`:'<p class="mut">No reset checks yet.</p>'}</div>
   <div class="sec"><div class="sech"><h2>On the plan</h2><button class="btn sm" data-act="draw" data-id="${id}">${DRAW===id?'Cancel':'Draw on plan'}</button></div>
-  ${DRAW===id?'<p class="help" style="margin-bottom:8px">Drag a box over the room on the plan.</p>':''}<div class="plan" id="drawplan" style="${DRAW===id?'cursor:crosshair;touch-action:none':''}"><img src="/plan.webp" alt="Floor plan" draggable="false">${r.plan?`<span class="on" style="position:absolute;pointer-events:none;left:${r.plan[0]/PW*100}%;top:${r.plan[1]/PH*100}%;width:${r.plan[2]/PW*100}%;height:${r.plan[3]/PH*100}%;outline:3px solid #fcfcfc;outline-offset:-3px;background:rgba(252,252,252,.35)"></span>`:''}<span id="drawbox" style="position:absolute;pointer-events:none;outline:3px dashed #fcfcfc;display:none"></span></div></div>
+  ${DRAW===id?'<p class="help" style="margin-bottom:8px">Drag a box over the room on the plan.</p>':''}<div class="plan" id="drawplan" style="${DRAW===id?'cursor:crosshair;touch-action:none':''}"><img src="/plan.webp" alt="Floor plan" draggable="false">${r.plan?`<span class="on" style="position:absolute;pointer-events:none;left:${r.plan[0]/PW*100}%;top:${r.plan[1]/PH*100}%;width:${r.plan[2]/PW*100}%;height:${r.plan[3]/PH*100}%;outline:3px solid var(--or);outline-offset:-3px;background:rgba(248,168,27,.35)"></span>`:''}<span id="drawbox" style="position:absolute;pointer-events:none;outline:3px dashed var(--ord);display:none"></span></div></div>
   ${r.notes?`<div class="sec"><h2>Notes</h2><p style="white-space:pre-wrap">${h(r.notes)}</p></div>`:''}
   </div></div>`;
 }
@@ -374,7 +375,7 @@ function render(){
 addEventListener('hashchange',()=>{DRAW=null;render();scrollTo(0,0)});
 
 /* ---------- print docs ---------- */
-function resetSheet(r){return`<div class="room"><h2>${h(r.name)}</h2><table><thead><tr><th>Item</th><th class="n">Should be</th><th class="n">Found</th><th>Note</th></tr></thead><tbody>${(r.reset||[]).map(it=>`<tr><td>${h(it.item)}</td><td class="n">${h(it.qty)}</td><td class="n"><span class="box" style="width:12mm"></span></td><td>${h(it.note||'')}</td></tr>`).join('')}</tbody></table><p style="margin-top:3mm;color:#444">Checked by ________________________ Date ____________</p></div>`}
+function resetSheet(r){return`<div class="room"><h2>${h(rn(r))}</h2><table><thead><tr><th>Item</th><th class="n">Should be</th><th class="n">Found</th><th>Note</th></tr></thead><tbody>${(r.reset||[]).map(it=>`<tr><td>${h(it.item)}</td><td class="n">${h(it.qty)}</td><td class="n"><span class="box" style="width:12mm"></span></td><td>${h(it.note||'')}</td></tr>`).join('')}</tbody></table><p style="margin-top:3mm;color:#444">Checked by ________________________ Date ____________</p></div>`}
 
 /* ---------- events ---------- */
 document.addEventListener('click',async e=>{
